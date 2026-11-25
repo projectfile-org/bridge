@@ -117,3 +117,39 @@ func TestOnlineUnpublishedParentRendersNothingInherited(t *testing.T) {
 	assert.NotContains(t, string(out.Files[outFeaturesName]), "Inherited")
 	assert.Contains(t, out.Files, "docs/es/FEATURES.md")
 }
+
+// gapDoc is the features document every translationGaps case reads.
+var gapDoc = pfmodel.FragmentDocument{Dir: featuresDir}
+
+// frags builds fragments by stem.
+func frags(names ...string) []Fragment {
+	out := make([]Fragment, 0, len(names))
+	for _, n := range names {
+		out = append(out, Fragment{SourceName: n})
+	}
+	return out
+}
+
+// A complete translation reports nothing.
+func TestTranslationGaps_Complete(t *testing.T) {
+	got := translationGaps(gapDoc, frags("a", "b"), []variantFragments{{Lang: "es", Fragments: frags("a", "b")}})
+	assert.Empty(t, got)
+}
+
+// One missing fragment in one language is exactly one gap, named by its localized path.
+func TestTranslationGaps_OneMissing(t *testing.T) {
+	got := translationGaps(gapDoc, frags("a", "b"), []variantFragments{{Lang: "es", Fragments: frags("a", "b")}, {Lang: "uk", Fragments: frags("a")}})
+	assert.Equal(t, []string{"docs/uk/features.d/b.md"}, got)
+}
+
+// A translation whose default-language source is gone is a gap too.
+func TestTranslationGaps_Orphan(t *testing.T) {
+	got := translationGaps(gapDoc, frags("a"), []variantFragments{{Lang: "es", Fragments: frags("a", "moved")}})
+	assert.Equal(t, []string{"docs/es/features.d/moved.md"}, got)
+}
+
+// A language carrying inherited sections only lacks every own fragment.
+func TestTranslationGaps_InheritedOnly(t *testing.T) {
+	got := translationGaps(gapDoc, frags("a"), []variantFragments{{Lang: "uk"}})
+	assert.Equal(t, []string{"docs/uk/features.d/a.md"}, got)
+}

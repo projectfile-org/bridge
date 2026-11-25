@@ -33,7 +33,7 @@ func RunRender(r Renderer, pf *projectfile.Document, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", r.Filename(), err)
 	}
-	if len(out.Files) == 0 && len(out.Remove) == 0 {
+	if len(out.Files) == 0 && len(out.Remove) == 0 && len(out.Stale) == 0 {
 		genlog.Plain("bridge: " + r.Filename() + " (no-op)")
 		return nil
 	}
@@ -174,6 +174,7 @@ func checkOutput(dir string, out Output, opts Options) error {
 			genlog.Success(fmt.Sprintf("bridge: %s (in sync)", rel))
 		}
 	}
+	drifted = append(drifted, out.Stale...)
 	if len(drifted) == 0 {
 		return nil
 	}

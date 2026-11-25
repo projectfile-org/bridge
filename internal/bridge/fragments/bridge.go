@@ -131,6 +131,7 @@ func (Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output, 
 			continue
 		}
 		variants := resolveVariants()
+		out.Stale = append(out.Stale, translationGaps(doc, own, variants)...)
 
 		body, err := assembleDocument(opts.Dir, defLang, "", defLang, doc, own, canonical, variants, reuse)
 		if err != nil {

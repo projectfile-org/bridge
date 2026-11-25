@@ -124,3 +124,23 @@ func TestCheckWarnOnlyStillFailsOnReadError(t *testing.T) {
 
 	require.Error(t, err)
 }
+
+// staleRenderer renders an in-sync file plus one stale source.
+type staleRenderer struct{ fixedRenderer }
+
+func (r staleRenderer) Render(*projectfile.Document, core.Options) (core.Output, error) {
+	return core.Output{Files: map[string][]byte{r.name: []byte(r.body)}, Stale: []string{"docs/es/features.d/x.md"}}, nil
+}
+
+// A stale source drifts even when every rendered file matches, and names itself in the verdict.
+func TestCheckFailsOnStaleSource(t *testing.T) {
+	dir := t.TempDir()
+	r := staleRenderer{fixedRenderer{name: generatedFile, body: generatedBody}}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, r.name), []byte(r.body), 0o644))
+
+	err := runCheck(t, dir, r)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "1 file(s) drifted")
+	assert.Contains(t, err.Error(), "docs/es/features.d/x.md")
+}

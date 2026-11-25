@@ -12,6 +12,7 @@ import (
 	"kiota.ch/projectfile/core/v2/pkg/genlog"
 	"projectfile.org/projectfile/bridge/v4/internal/bridge/core"
 	"projectfile.org/projectfile/bridge/v4/internal/pfmodel"
+	"projectfile.org/projectfile/bridge/v4/internal/warn"
 )
 
 // Localized fragment documents. The default-language fragments stay where
@@ -144,4 +145,33 @@ func wrapAfterHeader(body []byte, lang string) []byte {
 		wrapped = append(wrapped[:c+1:c+1], append([]byte("\n"), wrapped[c+1:]...)...)
 	}
 	return append([]byte(head), wrapped...)
+}
+
+// translationGaps names every fragment one language lacks or keeps without an English source, warning once per path.
+func translationGaps(doc pfmodel.FragmentDocument, own []Fragment, variants []variantFragments) []string {
+	canonical := make(map[string]bool, len(own))
+	for _, f := range own {
+		canonical[f.SourceName] = true
+	}
+	var gaps []string
+	for _, v := range variants {
+		dir := localizedFragDir(doc.Dir, v.Lang)
+		translated := make(map[string]bool, len(v.Fragments))
+		for _, f := range v.Fragments {
+			translated[f.SourceName] = true
+			if !canonical[f.SourceName] {
+				rel := path.Join(dir, f.SourceName+".md")
+				warn.Record("fragment has no source in the default language — move or delete it", "file", rel, "source", path.Join(doc.Dir, f.SourceName+".md"), "lang", v.Lang)
+				gaps = append(gaps, rel)
+			}
+		}
+		for _, f := range own {
+			if !translated[f.SourceName] {
+				rel := path.Join(dir, f.SourceName+".md")
+				warn.Record("fragment is not translated — the localized document omits it", "file", rel, "source", path.Join(doc.Dir, f.SourceName+".md"), "lang", v.Lang)
+				gaps = append(gaps, rel)
+			}
+		}
+	}
+	return gaps
 }
