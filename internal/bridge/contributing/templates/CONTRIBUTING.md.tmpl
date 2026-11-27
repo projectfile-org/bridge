@@ -172,7 +172,7 @@ Run `make test` to execute the registered test suite. Add new tests for any beha
 {{else}}1. Fork the repository and create a topic branch.
 {{end}}
 2. Make your changes — {{if $.AtomicCommits}}make every commit atomic: one logical change that builds and passes the tests on its own.{{else}}keep commits small and focused.{{end}}
-3. Use [Conventional Commits](https://www.conventionalcommits.org/) for the commit message.
+3. Use [Conventional Commits](https://www.conventionalcommits.org/) for the commit message{{if $.SignedCommits}}, and sign every commit (`git commit --gpg-sign`, or an SSH or S/MIME signing key): unsigned commits are not merged{{end}}.
 {{if $.CLAURL}}4. Sign the [CLA]({{$.CLAURL}}) if you have not already.
 {{end}}
 

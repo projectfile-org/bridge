@@ -38,6 +38,7 @@ type contribView struct {
 	DefaultBranch        string
 	DevelopmentBranch    string
 	AtomicCommits        bool
+	SignedCommits        bool
 	CommitStyle          string
 	AuthorFollows        []followLink
 	AuthorSites          []followLink

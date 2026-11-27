@@ -171,7 +171,7 @@ Ejecuta `make test` para lanzar el conjunto de pruebas registrado. Añade prueba
 {{else}}1. Haz un fork del repositorio y crea una rama temática.
 {{end}}
 2. Haz tus cambios — {{if $.AtomicCommits}}cada commit debe ser atómico: un único cambio lógico que compila y pasa las pruebas por sí solo.{{else}}mantén los commits pequeños y centrados.{{end}}
-3. Usa [Conventional Commits](https://www.conventionalcommits.org/) en el mensaje del commit.
+3. Usa [Conventional Commits](https://www.conventionalcommits.org/) en el mensaje del commit{{if $.SignedCommits}} y firma cada commit (`git commit --gpg-sign`, o una clave de firma SSH o S/MIME): los commits sin firma no se fusionan{{end}}.
 {{if $.CLAURL}}4. Firma el [CLA]({{$.CLAURL}}) si aún no lo has hecho.
 {{end}}
 

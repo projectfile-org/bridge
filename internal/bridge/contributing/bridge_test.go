@@ -888,3 +888,17 @@ func TestRenderSubmittingAtomicCommits(t *testing.T) {
 		assert.Contains(t, string(out.Files["CONTRIBUTING.md"]), want, "atomic-commits=%v", atomic)
 	}
 }
+
+// TestRenderSubmittingSignedCommits pins both sides of the signed-commits flag.
+func TestRenderSubmittingSignedCommits(t *testing.T) {
+	cases := map[bool]string{
+		true:  "for the commit message, and sign every commit (`git commit --gpg-sign`, or an SSH or S/MIME signing key): unsigned commits are not merged.",
+		false: "for the commit message.\n",
+	}
+	for signed, want := range cases {
+		pf := withConventions(&projectfile.Document{Identity: projectfile.Identity{Name: "s-proj"}}, map[string]any{"signed-commits": signed})
+		out, err := contributing.Bridge{}.Render(pf, core.Options{Offline: true})
+		require.NoError(t, err)
+		assert.Contains(t, string(out.Files["CONTRIBUTING.md"]), want, "signed-commits=%v", signed)
+	}
+}

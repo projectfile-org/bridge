@@ -356,6 +356,8 @@ type ConventionsExtension struct {
 	DevelopmentBranch string
 	// AtomicCommits asks for one self-contained change per commit.
 	AtomicCommits bool
+	// SignedCommits asks contributors to sign every commit.
+	SignedCommits bool
 }
 
 // CodeStyle holds the tool-agnostic source-formatting conventions. One
