@@ -36,6 +36,8 @@ type contribView struct {
 	ContactURL           string
 	Workflow             string
 	DefaultBranch        string
+	DevelopmentBranch    string
+	AtomicCommits        bool
 	CommitStyle          string
 	AuthorFollows        []followLink
 	AuthorSites          []followLink

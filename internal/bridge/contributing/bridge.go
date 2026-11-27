@@ -5,6 +5,7 @@
 package contributing
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"os"
@@ -42,7 +43,7 @@ func (Bridge) Policy() core.Policy      { return core.Policy{Marker: true} }
 // defaultSections matches the spec's documented default list.
 var defaultSections = []string{
 	"question", "legal", "bugs", "enhancements",
-	"conventions", "docs",
+	"conventions", "submitting", "docs",
 	"join",
 }
 
@@ -110,6 +111,9 @@ func (Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output, 
 	if repo != nil && repo.Branch != "" {
 		defaultBranch = repo.Branch
 	}
+	// git-flow names its integration branch develop unless conventions say otherwise.
+	developmentBranch := cmp.Or(conv.DevelopmentBranch, "develop")
+	genlog.DebugRow("development_branch", developmentBranch, "[org.projectfile.conventions].development-branch", "develop")
 
 	// The AI policy is a separate bridge's file; contributing only points at
 	// it — restating the policy here would be the drift this suite exists to
@@ -197,6 +201,8 @@ func (Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output, 
 				ContactURL:           contactURL,
 				Workflow:             workflow,
 				DefaultBranch:        defaultBranch,
+				DevelopmentBranch:    developmentBranch,
+				AtomicCommits:        conv.AtomicCommits,
 				CommitStyle:          commitStyle,
 				AuthorFollows:        authorFollows,
 				AuthorSites:          authorSites,

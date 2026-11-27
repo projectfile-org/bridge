@@ -363,6 +363,9 @@ func GetConventionsExtension(doc *projectfile.Document) (*ConventionsExtension, 
 		Versioning:    strVal(m, "versioning"),
 		StyleGuideURL: strVal(m, "style-guide-url"),
 		CodeStyle:     codeStyle(m),
+
+		DevelopmentBranch: strVal(m, "development-branch"),
+		AtomicCommits:     boolVal(m, "atomic-commits"),
 	}
 	for k, v := range m {
 		if k == keyCommitStyle || k == "workflow" || k == "versioning" ||

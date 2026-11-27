@@ -166,11 +166,11 @@ Ejecuta `make test` para lanzar el conjunto de pruebas registrado. Añade prueba
 {{if eq . "submitting"}}## Enviar cambios
 
 {{if eq $.Workflow "github-flow"}}1. Haz un fork del repositorio y crea una rama de funcionalidad desde `{{$.DefaultBranch}}`.
-{{else if eq $.Workflow "git-flow"}}1. Crea una rama de funcionalidad desde `develop`.
+{{else if eq $.Workflow "git-flow"}}1. Crea una rama de funcionalidad desde `{{$.DevelopmentBranch}}` y abre tu solicitud de incorporación contra `{{$.DevelopmentBranch}}`. `{{$.DefaultBranch}}` es la rama estable: solo avanza en modo fast-forward hasta `{{$.DevelopmentBranch}}` en cada versión, así que una solicitud contra `{{$.DefaultBranch}}` se redirige.
 {{else if eq $.Workflow "trunk-based"}}1. Crea una rama de funcionalidad de vida corta desde `{{$.DefaultBranch}}` (o publica directamente usando banderas de funcionalidad).
 {{else}}1. Haz un fork del repositorio y crea una rama temática.
 {{end}}
-2. Haz tus cambios — mantén los commits pequeños y centrados.
+2. Haz tus cambios — {{if $.AtomicCommits}}cada commit debe ser atómico: un único cambio lógico que compila y pasa las pruebas por sí solo.{{else}}mantén los commits pequeños y centrados.{{end}}
 3. Usa [Conventional Commits](https://www.conventionalcommits.org/) en el mensaje del commit.
 {{if $.CLAURL}}4. Firma el [CLA]({{$.CLAURL}}) si aún no lo has hecho.
 {{end}}

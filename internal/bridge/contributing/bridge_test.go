@@ -851,3 +851,40 @@ func TestRenderStarLineForAnUnparseableForgeURL(t *testing.T) {
 	assert.Contains(t, string(out.Files["CONTRIBUTING.md"]),
 		"Star the project on [https://exa mple.org/cli](https://exa mple.org/cli)")
 }
+
+const testGitFlow = "git-flow"
+
+// TestRenderSubmittingGitFlowBranches pins the git-flow branch sentence to the declared and the default integration branch.
+func TestRenderSubmittingGitFlowBranches(t *testing.T) {
+	cases := map[string]struct {
+		conv map[string]any
+		want string
+	}{
+		"default develop": {map[string]any{testKeyWorkflow: testGitFlow}, "feature branch from `develop` and open your pull request against `develop`"},
+		"declared dev":    {map[string]any{testKeyWorkflow: testGitFlow, "development-branch": "dev"}, "only fast-forwards to `dev` at release, so a pull request against `main` is retargeted"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			pf := withConventions(&projectfile.Document{Identity: projectfile.Identity{Name: "b-proj"}}, tc.conv)
+			out, err := contributing.Bridge{}.Render(pf, core.Options{Offline: true})
+			require.NoError(t, err)
+			body := string(out.Files["CONTRIBUTING.md"])
+			assert.Contains(t, body, "## Submitting Changes")
+			assert.Contains(t, body, tc.want)
+		})
+	}
+}
+
+// TestRenderSubmittingAtomicCommits pins both sides of the atomic-commits flag.
+func TestRenderSubmittingAtomicCommits(t *testing.T) {
+	cases := map[bool]string{
+		true:  "make every commit atomic: one logical change that builds and passes the tests on its own.",
+		false: "keep commits small and focused.",
+	}
+	for atomic, want := range cases {
+		pf := withConventions(&projectfile.Document{Identity: projectfile.Identity{Name: "a-proj"}}, map[string]any{"atomic-commits": atomic})
+		out, err := contributing.Bridge{}.Render(pf, core.Options{Offline: true})
+		require.NoError(t, err)
+		assert.Contains(t, string(out.Files["CONTRIBUTING.md"]), want, "atomic-commits=%v", atomic)
+	}
+}

@@ -167,11 +167,11 @@ Run `make test` to execute the registered test suite. Add new tests for any beha
 {{if eq . "submitting"}}## Submitting Changes
 
 {{if eq $.Workflow "github-flow"}}1. Fork the repository and create a feature branch from `{{$.DefaultBranch}}`.
-{{else if eq $.Workflow "git-flow"}}1. Create a feature branch from `develop`.
+{{else if eq $.Workflow "git-flow"}}1. Create a feature branch from `{{$.DevelopmentBranch}}` and open your pull request against `{{$.DevelopmentBranch}}`. `{{$.DefaultBranch}}` is the stable branch: it only fast-forwards to `{{$.DevelopmentBranch}}` at release, so a pull request against `{{$.DefaultBranch}}` is retargeted.
 {{else if eq $.Workflow "trunk-based"}}1. Create a short-lived feature branch from `{{$.DefaultBranch}}` (or commit directly with feature flags).
 {{else}}1. Fork the repository and create a topic branch.
 {{end}}
-2. Make your changes — keep commits small and focused.
+2. Make your changes — {{if $.AtomicCommits}}make every commit atomic: one logical change that builds and passes the tests on its own.{{else}}keep commits small and focused.{{end}}
 3. Use [Conventional Commits](https://www.conventionalcommits.org/) for the commit message.
 {{if $.CLAURL}}4. Sign the [CLA]({{$.CLAURL}}) if you have not already.
 {{end}}

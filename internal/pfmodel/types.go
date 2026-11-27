@@ -351,6 +351,11 @@ type ConventionsExtension struct {
 	StyleGuideURL string
 	CodeStyle     CodeStyle
 	Languages     map[string]LangConventions
+
+	// DevelopmentBranch is the git-flow integration branch pull requests target.
+	DevelopmentBranch string
+	// AtomicCommits asks for one self-contained change per commit.
+	AtomicCommits bool
 }
 
 // CodeStyle holds the tool-agnostic source-formatting conventions. One
