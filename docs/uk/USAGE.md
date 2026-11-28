@@ -76,7 +76,7 @@ Repository setup:
   yamllint         [ro]  .yamllint — one-way render
 Other bridges:
   compose  [ro]  .compose/example.yaml from org.projectfile.deploy units (one-way render)
-  helm     [ro]  .helm/<unit>/ Helm charts from org.projectfile.deploy units (one-way render)
+  helm     [ro]  .helm/<chart>/ Helm charts from org.projectfile.deploy units (one-way render)
 
 Help per bridge: pf-bridge <bridge> --help
 ```

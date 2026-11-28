@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MIT
 
-// Package helm renders one `.helm/<unit>/` chart per org.projectfile.deploy unit on the projectfile library chart.
+// Package helm renders one `.helm/<chart>/` chart per org.projectfile.deploy unit on the projectfile library chart.
 package helm
 
 import (
@@ -25,7 +25,7 @@ func (Bridge) Aliases() []string        { return nil }
 func (Bridge) Labels() (string, string) { return root + "/<unit>/", "projectfile" }
 func (Bridge) Policy() core.Policy      { return core.Policy{Marker: true} }
 func (Bridge) Describe() string {
-	return root + "/<unit>/ Helm charts from org.projectfile.deploy units (one-way render)"
+	return root + "/<chart>/ Helm charts from org.projectfile.deploy units (one-way render)"
 }
 
 func (Bridge) FullPath(dir string, _ *projectfile.Document) string {

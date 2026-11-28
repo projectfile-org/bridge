@@ -34,9 +34,11 @@ var capabilities = map[string]string{"network-admin": "NET_ADMIN"}
 // chart is everything one unit lowers to: the library values and what the operator still owes.
 type chart struct {
 	unit, artifact string
-	values         libValues
-	secrets        []string
-	hostless       []string
+	// name is the chart's own name: its directory under .helm/ and its OCI repository.
+	name     string
+	values   libValues
+	secrets  []string
+	hostless []string
 }
 
 // lowering carries what every unit reads while it lowers.
@@ -72,7 +74,10 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 	}
 	charts := make([]chart, 0, len(units))
 	for _, u := range units {
-		charts = append(charts, l.unit(u))
+		c := l.unit(u)
+		c.name = chartName(pf.Identity.Name, u.Name, len(units))
+		genlog.Debug("helm: chart name", "unit", u.Name, "chart", c.name, "units", len(units))
+		charts = append(charts, c)
 	}
 	if len(l.errs) > 0 {
 		return nil, errors.Join(l.errs...)
@@ -80,10 +85,18 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 	files := map[string][]byte{}
 	for _, c := range charts {
 		for name, body := range write(pf, l, c) {
-			files[root+"/"+c.unit+"/"+name] = body
+			files[root+"/"+c.name+"/"+name] = body
 		}
 	}
 	return files, nil
+}
+
+// chartName is the project name for a project's only unit, else the project name joined with the unit's.
+func chartName(project, unit string, units int) string {
+	if units == 1 {
+		return project
+	}
+	return project + "-" + unit
 }
 
 // repository strips the tag from an image ref.
