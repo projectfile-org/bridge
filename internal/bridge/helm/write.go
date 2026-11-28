@@ -20,7 +20,7 @@ import (
 const (
 	libraryName       = "projectfile"
 	libraryVersion    = "0.1.0"
-	libraryRepository = "oci://kiota.ch/projectfile/helm"
+	libraryRepository = "oci://kiota.ch/projectfile/charts"
 	kubeVersion       = ">=1.30.0-0"
 	ciPlaceholder     = "ci-placeholder"
 	ciGateway         = "gateway"

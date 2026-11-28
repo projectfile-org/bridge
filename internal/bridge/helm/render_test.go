@@ -260,7 +260,7 @@ func TestRenderNeedsVersionAndImage(t *testing.T) {
 func TestRenderChartMeta(t *testing.T) {
 	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
 	chart := renderFiles(t, pf)[webChart]
-	for _, want := range []string{"name: web\ndescription: App server\ntype: application\nversion: 1.2.3\nappVersion: 1.2.3\n", "    repository: oci://kiota.ch/projectfile/helm\n"} {
+	for _, want := range []string{"name: web\ndescription: App server\ntype: application\nversion: 1.2.3\nappVersion: 1.2.3\n", "    repository: oci://kiota.ch/projectfile/charts\n"} {
 		assert.Contains(t, chart, want)
 	}
 	assert.NotContains(t, chart, "artifacthub.io", "a project that is not public carries no Artifact Hub annotation")
