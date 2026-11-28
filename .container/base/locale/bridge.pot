@@ -5,7 +5,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: bridge 2.6.0\n"
-"Report-Msgid-Bugs-To: https://codeberg.org/projectfile/bridge/issues\n"
+"Report-Msgid-Bugs-To: https://github.com/projectfile-org/bridge/issues\n"
 "POT-Creation-Date: 2026-09-07 03:49+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
