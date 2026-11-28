@@ -35,6 +35,9 @@ const MarkerInner = "pf-cli-managed: yes"
 // `#` is not a comment leader.
 const MarkerSlash = "// pf-cli-managed: yes"
 
+// MarkerJSON is the sentinel for a JSON Schema document, the first member a sorted encoder writes.
+const MarkerJSON = `"$comment": "pf-cli-managed: yes",`
+
 // YAMLDocStart is the YAML document-start marker emitted at the very top of
 // every pf-cli-written YAML file. yamllint's default config (rule
 // document-start: {present: true}) rejects a YAML document missing one.
@@ -56,7 +59,7 @@ func HasMarker(data []byte) bool {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for i := 0; i < markerScanLines && scanner.Scan(); i++ {
 		line := strings.TrimSpace(scanner.Text())
-		if line == Marker || line == MarkerHTML || line == MarkerInner || line == MarkerSlash {
+		if line == Marker || line == MarkerHTML || line == MarkerInner || line == MarkerSlash || line == MarkerJSON {
 			return true
 		}
 	}

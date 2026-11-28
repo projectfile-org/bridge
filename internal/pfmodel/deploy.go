@@ -86,17 +86,27 @@ func GetDeployUnits(doc *projectfile.Document) ([]DeployUnit, error) {
 
 // Readiness returns the readiness check for an artifact: its override, else the project-level one.
 func Readiness(doc *projectfile.Document, artifact string) (HealthCheck, error) {
+	return signal(doc, artifact, "readiness")
+}
+
+// Liveness returns the liveness check for an artifact: its override, else the project-level one.
+func Liveness(doc *projectfile.Document, artifact string) (HealthCheck, error) {
+	return signal(doc, artifact, "liveness")
+}
+
+// signal reads one health signal for an artifact: its override, else the project-level one.
+func signal(doc *projectfile.Document, artifact, key string) (HealthCheck, error) {
 	m, present, err := lookupNS(doc, HealthExtensionNS)
 	if err != nil || !present {
 		return nil, err
 	}
 	overrides, _ := m["artifacts"].(map[string]any)
 	if own, ok := overrides[artifact].(map[string]any); ok {
-		if c := checkVal(own, "readiness"); c != nil {
+		if c := checkVal(own, key); c != nil {
 			return c, nil
 		}
 	}
-	return checkVal(m, "readiness"), nil
+	return checkVal(m, key), nil
 }
 
 // checkVal reads `<key>.command` as an exec-form list.

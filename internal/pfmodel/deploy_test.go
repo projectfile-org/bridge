@@ -55,6 +55,10 @@ func TestReadinessOverride(t *testing.T) {
 	assert.Equal(t, pfmodel.HealthCheck{"readycheck.d"}, inherited, "an override without readiness inherits the project one")
 	none, _ := pfmodel.Readiness(&projectfile.Document{}, "own")
 	assert.Nil(t, none)
+	live, _ := pfmodel.Liveness(doc, "live")
+	assert.Equal(t, pfmodel.HealthCheck{"alive"}, live)
+	absent, _ := pfmodel.Liveness(doc, "own")
+	assert.Nil(t, absent, "no project-level liveness and no override is no check")
 }
 
 func TestArtifactSettingsAndSpeaks(t *testing.T) {

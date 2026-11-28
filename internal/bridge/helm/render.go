@@ -1,0 +1,295 @@
+// SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+//
+// SPDX-License-Identifier: MIT
+
+package helm
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"kiota.ch/projectfile/core/v2/pkg/genlog"
+	"kiota.ch/projectfile/core/v2/pkg/projectfile"
+	"projectfile.org/projectfile/bridge/v4/internal/derive/deployunit"
+	"projectfile.org/projectfile/bridge/v4/internal/pfmodel"
+)
+
+const (
+	deployNS     = pfmodel.DeployExtensionNS
+	unitPrefix   = "unit:"
+	audienceAll  = "everyone"
+	audienceOps  = "operators"
+	audienceUnit = "units"
+	worthNone    = "disposable"
+	yes          = "true"
+)
+
+// shapes are the deploy shapes the library chart runs as they are named.
+var shapes = map[string]bool{"singleton": true, "scalable": true, "per-machine": true, "once": true}
+
+// capabilities maps each `trust.requires` word to the Linux capability it adds.
+var capabilities = map[string]string{"network-admin": "NET_ADMIN"}
+
+// chart is everything one unit lowers to: the library values and what the operator still owes.
+type chart struct {
+	unit, artifact string
+	values         libValues
+	secrets        []string
+	hostless       []string
+}
+
+// lowering carries what every unit reads while it lowers.
+type lowering struct {
+	pf        *projectfile.Document
+	repo, tag string
+	artifacts map[string]pfmodel.Artifact
+	errs      []error
+}
+
+// render returns every file of every unit chart, nil when the project declares no deploy unit.
+func render(pf *projectfile.Document) (map[string][]byte, error) {
+	units, err := pfmodel.GetDeployUnits(pf)
+	if err != nil || len(units) == 0 {
+		genlog.Debug("helm: no deploy unit", "units", len(units), "err", err)
+		return nil, err
+	}
+	artifacts, err := pfmodel.GetArtifacts(pf)
+	if err != nil {
+		return nil, err
+	}
+	if pf.Identity.Version == "" {
+		return nil, fmt.Errorf("%s: helm needs identity.version for the chart version", deployNS)
+	}
+	ref := deployunit.PrimaryRef(pf)
+	l := &lowering{pf: pf, artifacts: map[string]pfmodel.Artifact{}, tag: releaseTag(pf)}
+	if l.repo = repository(ref); l.repo == "" {
+		return nil, fmt.Errorf("%s: helm needs an image, and org.projectfile.sinks composes no primary ref", deployNS)
+	}
+	genlog.Debug("helm: image", "ref", ref, "repository", l.repo, "tag", l.tag)
+	for _, a := range artifacts {
+		l.artifacts[a.Key] = a
+	}
+	charts := make([]chart, 0, len(units))
+	for _, u := range units {
+		charts = append(charts, l.unit(u))
+	}
+	if len(l.errs) > 0 {
+		return nil, errors.Join(l.errs...)
+	}
+	files := map[string][]byte{}
+	for _, c := range charts {
+		for name, body := range write(pf, l, c) {
+			files[root+"/"+c.unit+"/"+name] = body
+		}
+	}
+	return files, nil
+}
+
+// repository strips the tag from an image ref.
+func repository(ref string) string {
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		return ref[:i]
+	}
+	return ref
+}
+
+// releaseTag is the immutable tag a release publishes: the version, joined with the default cell's variant when one is declared.
+func releaseTag(pf *projectfile.Document) string {
+	raw, _ := projectfile.LookupExtension(pf, pfmodel.ImageExtensionNS)
+	image, _ := raw.(map[string]any)
+	variant, _ := image["variant"].(map[string]any)
+	tmpl, _ := variant["tag"].(string)
+	parts, _ := variant["parts"].([]any)
+	if tmpl == "" || len(parts) == 0 {
+		return pf.Identity.Version
+	}
+	join, _ := variant["join"].(string)
+	values := make([]string, 0, len(parts))
+	for _, p := range parts {
+		name, _ := p.(string)
+		value, _ := image[name].(string)
+		values = append(values, deployunit.DefaultCell(pf, value))
+	}
+	genlog.Debug("helm: release tag variant", "template", tmpl, "variant", values)
+	return strings.NewReplacer("${head}", pf.Identity.Version, "${variant}", strings.Join(values, join)).Replace(tmpl)
+}
+
+func (l *lowering) fail(format string, args ...any) {
+	l.errs = append(l.errs, fmt.Errorf(format, args...))
+}
+
+// unit lowers one deploy unit into the library values of one chart.
+func (l *lowering) unit(u pfmodel.DeployUnit) chart {
+	at := deployNS + "." + u.Name
+	c := chart{unit: u.Name, artifact: u.Runs}
+	v := &c.values
+	v.Component, v.Shape, v.Size = u.Name, u.Shape, u.Size
+	v.Image = libImage{Repository: l.repo, Tag: l.tag}
+	genlog.Debug("helm: lowering unit", "unit", u.Name, "runs", u.Runs, "shape", u.Shape, "size", u.Size)
+	if !shapes[u.Shape] {
+		l.fail("%s.shape: helm cannot run a %q unit yet", at, u.Shape)
+	}
+	artifact, ok := l.artifacts[u.Runs]
+	if !ok {
+		l.fail("%s.runs: helm finds no artifact %q in org.projectfile.artifacts", at, u.Runs)
+		return c
+	}
+	if v.Size == "" {
+		v.Size = deployunit.DefaultSize
+	}
+	p, ok := deployunit.Presets[v.Size]
+	if !ok {
+		l.fail("%s.size: helm knows no size class %q", at, v.Size)
+		p = deployunit.Presets[deployunit.DefaultSize]
+	}
+	v.Scratch = []libScratch{{"tmp", "/tmp", mebibytes(p.MemoryMiB / 4)}, {"b19", "/run/b19", mebibytes(p.MemoryMiB / 8)}}
+	l.health(v, u.Runs)
+	l.trust(v, at, u.Trust)
+	l.keeps(v, at, u.Keeps)
+	l.offers(&c, at, artifact, u.Offers)
+	l.settings(&c, at, artifact, u.Needs)
+	return c
+}
+
+// health lowers the artifact's readiness and liveness checks to probe commands.
+func (l *lowering) health(v *libValues, artifact string) {
+	ready, err := pfmodel.Readiness(l.pf, artifact)
+	if err != nil {
+		l.fail("%s: helm cannot read readiness: %v", pfmodel.HealthExtensionNS, err)
+	}
+	live, err := pfmodel.Liveness(l.pf, artifact)
+	if err != nil {
+		l.fail("%s: helm cannot read liveness: %v", pfmodel.HealthExtensionNS, err)
+	}
+	genlog.Debug("helm: probes", "artifact", artifact, "readiness", ready, "liveness", live)
+	if len(ready)+len(live) > 0 {
+		v.Probes = &libProbes{Readiness: ready, Liveness: live}
+	}
+}
+
+// trust adds each required power as a capability, failing on a word helm cannot grant.
+func (l *lowering) trust(v *libValues, at string, t pfmodel.DeployTrust) {
+	for _, word := range t.Requires {
+		capability, ok := capabilities[word]
+		genlog.Debug("helm: trust power", "unit", v.Component, "power", word, "known", ok)
+		if !ok {
+			l.fail("%s.trust.requires: helm cannot grant %q", at, word)
+			continue
+		}
+		v.Capabilities = append(v.Capabilities, capability)
+	}
+}
+
+// keeps lowers each kept path to a persistence entry carrying its worth class.
+func (l *lowering) keeps(v *libValues, at string, keeps []pfmodel.DeployKeep) {
+	for _, k := range keeps {
+		genlog.Debug("helm: keep", "unit", v.Component, "keep", k.Name, "at", k.At, "worth", k.Worth, "backup", len(k.Backup))
+		if k.Worth == "" {
+			l.fail("%s.keeps.%s: helm cannot lower an explicit backup norm yet, only a worth class", at, k.Name)
+			continue
+		}
+		if v.Persistence == nil {
+			v.Persistence = map[string]libPersist{}
+		}
+		v.Persistence[k.Name] = libPersist{Path: k.At, Worth: k.Worth}
+	}
+}
+
+// offers lowers each offer by audience: the client label for units, nothing for operators, an HTTPRoute for a public name.
+func (l *lowering) offers(c *chart, at string, artifact pfmodel.Artifact, offers []pfmodel.DeployOffer) {
+	v := &c.values
+	for _, o := range offers {
+		field := at + ".offers." + o.Name
+		port, ok := deployunit.NamedPort(artifact, o.Port)
+		genlog.Debug("helm: offer", "unit", c.unit, "offer", o.Name, "port", o.Port, "to", o.To, "at", o.At)
+		if !ok {
+			l.fail("%s.port: helm finds no port %q on artifact %q", field, o.Port, artifact.Key)
+			continue
+		}
+		switch {
+		case o.To == audienceOps && o.At != "":
+			l.fail("%s.at: helm cannot restrict a public name to operators", field)
+			continue
+		case o.To == audienceAll && o.At != "":
+			l.route(c, o)
+		case o.To == audienceAll:
+			l.fail("%s.to: helm cannot publish a port to %s without a public name yet", field, o.To)
+			continue
+		case o.To != audienceUnit && o.To != audienceOps:
+			l.fail("%s.to: helm cannot offer to %q yet", field, o.To)
+			continue
+		}
+		v.addPort(port)
+	}
+}
+
+// route adds one HTTPRoute, its hostname literal or owed by the operator, and admits every namespace on its port.
+func (l *lowering) route(c *chart, o pfmodel.DeployOffer) {
+	v := &c.values
+	r := libRoute{Port: o.Port}
+	if strings.Contains(o.At, "${") {
+		c.hostless = append(c.hostless, o.Name)
+	} else {
+		r.Hostnames = []string{o.At}
+	}
+	if v.Routes == nil {
+		v.Routes = map[string]libRoute{}
+	}
+	v.Routes[o.Name] = r
+	if v.NetworkPolicy == nil {
+		v.NetworkPolicy = &libNetworkPolicy{}
+	}
+	v.NetworkPolicy.Ingress = append(v.NetworkPolicy.Ingress, libIngress{
+		From:  []map[string]any{{"namespaceSelector": map[string]any{}}},
+		Ports: []map[string]any{{"port": o.Port}},
+	})
+}
+
+// settings delivers every artifact setting: a key of the mounted Secret, or a literal a unit need fills.
+func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, needs []pfmodel.DeployNeed) {
+	v := &c.values
+	literal := map[string]string{}
+	for _, n := range needs {
+		target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
+		genlog.Debug("helm: need", "unit", c.unit, "need", n.Name, "is", n.Is, "fills", len(n.Fills))
+		if !isUnit {
+			continue
+		}
+		if v.PodLabels == nil {
+			v.PodLabels = map[string]string{}
+		}
+		v.PodLabels[target+"-client"] = yes
+		if setting, ok := n.Fills["host"]; ok {
+			literal[setting] = target
+		}
+	}
+	for _, name := range deployunit.SortedKeys(artifact.Settings) {
+		set := artifact.Settings[name]
+		value, known := literal[name]
+		genlog.Debug("helm: setting", "unit", c.unit, "setting", name, "env", set.Env, "secret", set.Secret, "known", known)
+		switch {
+		case set.Env == "":
+			l.fail("%s: helm needs an env name for setting %q of artifact %q", at, name, artifact.Key)
+		case known && set.Secret:
+			l.fail("%s.needs: helm cannot write the known value %q into secret setting %q", at, value, name)
+		case known:
+			v.Env = append(v.Env, libEnv{Name: set.Env, Value: value})
+		case set.Secret:
+			c.secrets = append(c.secrets, strings.ToLower(strings.ReplaceAll(set.Env, "_", ".")))
+		default:
+			l.fail("%s: helm cannot take the operator's value for setting %q of artifact %q yet", at, name, artifact.Key)
+		}
+	}
+	if len(c.secrets) > 0 {
+		v.Secret = &libSecret{Required: c.secrets}
+	}
+}
+
+// mebibytes spells a MiB count the way Kubernetes reads it: whole GiB as `Gi`, else `Mi`.
+func mebibytes(n int) string {
+	if n >= 1024 && n%1024 == 0 {
+		return fmt.Sprintf("%dGi", n/1024)
+	}
+	return fmt.Sprintf("%dMi", n)
+}

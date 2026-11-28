@@ -1,0 +1,303 @@
+// SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+//
+// SPDX-License-Identifier: MIT
+
+package helm
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+	"kiota.ch/projectfile/core/v2/pkg/projectfile"
+	"projectfile.org/projectfile/bridge/v4/internal/bridge/core"
+	"projectfile.org/projectfile/bridge/v4/internal/derive/deployunit"
+	"projectfile.org/projectfile/bridge/v4/internal/pfmodel"
+)
+
+const (
+	libraryName       = "projectfile"
+	libraryVersion    = "0.1.0"
+	libraryRepository = "oci://kiota.ch/projectfile/helm"
+	kubeVersion       = ">=1.30.0-0"
+	ciPlaceholder     = "ci-placeholder"
+	ciGateway         = "gateway"
+	jsonSchemaDialect = "http://json-schema.org/draft-07/schema#"
+	keySecret         = "secret"
+	keyData           = "data"
+	keyRoutes         = "routes"
+	keyParentRefs     = "parentRefs"
+	keyHostnames      = "hostnames"
+	keyType           = "type"
+)
+
+type libValues struct {
+	Component     string                `yaml:"component"`
+	Image         libImage              `yaml:"image"`
+	Shape         string                `yaml:"shape"`
+	Size          string                `yaml:"size"`
+	Ports         []libPort             `yaml:"ports,omitempty"`
+	Env           []libEnv              `yaml:"env,omitempty"`
+	Secret        *libSecret            `yaml:"secret,omitempty"`
+	Scratch       []libScratch          `yaml:"scratch"`
+	Persistence   map[string]libPersist `yaml:"persistence,omitempty"`
+	Probes        *libProbes            `yaml:"probes,omitempty"`
+	Capabilities  []string              `yaml:"capabilities,omitempty"`
+	Routes        map[string]libRoute   `yaml:"routes,omitempty"`
+	NetworkPolicy *libNetworkPolicy     `yaml:"networkPolicy,omitempty"`
+	PodLabels     map[string]string     `yaml:"podLabels,omitempty"`
+}
+
+type libImage struct {
+	Repository string `yaml:"repository"`
+	Tag        string `yaml:"tag"`
+	Digest     string `yaml:"digest"`
+}
+
+type libPort struct {
+	Name     string `yaml:"name"`
+	Port     int    `yaml:"port"`
+	Protocol string `yaml:"protocol"`
+	Speaks   string `yaml:"speaks,omitempty"`
+}
+
+type libEnv struct {
+	Name  string `yaml:"name"`
+	Value string `yaml:"value"`
+}
+
+type libSecret struct {
+	Required []string `yaml:"required"`
+}
+
+type libScratch struct {
+	Name      string `yaml:"name"`
+	Path      string `yaml:"path"`
+	SizeLimit string `yaml:"sizeLimit"`
+}
+
+type libPersist struct {
+	Path  string `yaml:"path"`
+	Worth string `yaml:"worth"`
+}
+
+type libProbes struct {
+	Readiness []string `yaml:"readiness,omitempty"`
+	Liveness  []string `yaml:"liveness,omitempty"`
+}
+
+type libRoute struct {
+	Port      string   `yaml:"port"`
+	Hostnames []string `yaml:"hostnames,omitempty"`
+}
+
+type libNetworkPolicy struct {
+	Ingress []libIngress `yaml:"ingress"`
+}
+
+type libIngress struct {
+	From  []map[string]any `yaml:"from"`
+	Ports []map[string]any `yaml:"ports"`
+}
+
+// addPort adds an artifact port once, its protocol spelled the way Kubernetes reads it.
+func (v *libValues) addPort(p pfmodel.ArtifactPort) {
+	for _, have := range v.Ports {
+		if have.Name == p.Name {
+			return
+		}
+	}
+	protocol := strings.ToUpper(p.Protocol)
+	if protocol == "" {
+		protocol = "TCP"
+	}
+	v.Ports = append(v.Ports, libPort{Name: p.Name, Port: p.Port, Protocol: protocol, Speaks: p.Speaks})
+}
+
+type chartMeta struct {
+	APIVersion   string            `yaml:"apiVersion"`
+	Name         string            `yaml:"name"`
+	Description  string            `yaml:"description,omitempty"`
+	Type         string            `yaml:"type"`
+	Version      string            `yaml:"version"`
+	AppVersion   string            `yaml:"appVersion"`
+	KubeVersion  string            `yaml:"kubeVersion"`
+	Home         string            `yaml:"home,omitempty"`
+	Sources      []string          `yaml:"sources,omitempty"`
+	Keywords     []string          `yaml:"keywords,omitempty"`
+	Dependencies []chartDependency `yaml:"dependencies"`
+	Annotations  map[string]string `yaml:"annotations,omitempty"`
+}
+
+type chartDependency struct {
+	Name       string `yaml:"name"`
+	Version    string `yaml:"version"`
+	Repository string `yaml:"repository"`
+}
+
+// write returns the files of one unit chart, keyed by their path inside the chart directory.
+func write(pf *projectfile.Document, l *lowering, c chart) map[string][]byte {
+	at := root + "/" + c.unit + "/"
+	inner := reuseInner(pf)
+	return map[string][]byte{
+		"Chart.yaml":                 yamlFile(pf, at+"Chart.yaml", meta(pf, l, c)),
+		"values.yaml":                yamlFile(pf, at+"values.yaml", map[string]libValues{libraryName: c.values}),
+		"ci/test-values.yaml":        yamlFile(pf, at+"ci/test-values.yaml", ciValues(c)),
+		"values.schema.json":         schema(c),
+		"values.schema.json.license": []byte(inner),
+		"templates/all.yaml":         []byte("{{- /*\n" + inner + "*/ -}}\n{{ include \"projectfile.all\" . }}\n"),
+		".helmignore":                []byte(banner(pf, at+".helmignore") + "ci/\n"),
+		"README.md":                  readme(pf, l, c),
+	}
+}
+
+// banner is the hash-comment head of a generated file: REUSE block, provenance line, marker.
+func banner(pf *projectfile.Document, path string) string {
+	return core.REUSEHeader(pf, core.StyleHash) + "# " + path + " — generated by `pf-bridge helm` from " + deployNS + "\n" + core.Marker + "\n\n"
+}
+
+// reuseInner is the managed REUSE block without a comment wrapper, for a template comment and a `.license` sidecar.
+func reuseInner(pf *projectfile.Document) string {
+	lines := strings.Split(core.ManagedREUSEHeader(pf), "\n")
+	var b strings.Builder
+	for _, line := range lines {
+		if line != "<!--" && line != "-->" && line != "" {
+			b.WriteString(line + "\n")
+		}
+	}
+	return b.String()
+}
+
+func yamlFile(pf *projectfile.Document, path string, body any) []byte {
+	var b bytes.Buffer
+	b.WriteString(core.YAMLDocStart + banner(pf, path))
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	_ = enc.Encode(body)
+	_ = enc.Close()
+	return b.Bytes()
+}
+
+// meta is Chart.yaml: the project version for chart and app, the library as the one dependency.
+func meta(pf *projectfile.Document, l *lowering, c chart) chartMeta {
+	m := chartMeta{
+		APIVersion: "v2", Name: c.unit, Description: description(pf, l, c), Type: "application",
+		Version: pf.Identity.Version, AppVersion: pf.Identity.Version, KubeVersion: kubeVersion,
+		Home: pfmodel.LinkURL(pf, "homepage"), Keywords: pf.Keywords,
+		Dependencies: []chartDependency{{libraryName, libraryVersion, libraryRepository}},
+	}
+	for _, link := range pfmodel.LinksByType(pf, "source-code") {
+		m.Sources = append(m.Sources, link.URL)
+	}
+	if pf.Identity.Visibility == projectfile.VisibilityPublic {
+		m.Annotations = map[string]string{"artifacthub.io/images": fmt.Sprintf("- name: %s\n  image: %s:%s\n", c.unit, l.repo, l.tag)}
+		if pf.License != nil && pf.License.Spdx != "" {
+			m.Annotations["artifacthub.io/license"] = pf.License.Spdx
+		}
+	}
+	return m
+}
+
+// description is the artifact summary, else the project summary.
+func description(pf *projectfile.Document, l *lowering, c chart) string {
+	if s := l.artifacts[c.artifact].Summary; s != "" {
+		return s
+	}
+	return projectfile.ExtractLocalizedString(pf.Identity.Summary)
+}
+
+// ciValues fills what the operator owes with placeholders, so lint and template run with no hand edit.
+func ciValues(c chart) map[string]any {
+	v := map[string]any{}
+	if len(c.secrets) > 0 {
+		data := map[string]string{}
+		for _, key := range c.secrets {
+			data[key] = ciPlaceholder
+		}
+		v[keySecret] = map[string]any{keyData: data}
+	}
+	routes := map[string]any{}
+	for name, r := range c.values.Routes {
+		entry := map[string]any{keyParentRefs: []map[string]string{{"name": ciGateway}}}
+		if len(r.Hostnames) == 0 {
+			entry[keyHostnames] = []string{c.unit + "-" + name + ".example.test"}
+		}
+		routes[name] = entry
+	}
+	if len(routes) > 0 {
+		v[keyRoutes] = routes
+	}
+	return map[string]any{libraryName: v}
+}
+
+// object is a JSON Schema object with its required members and properties, each left out when empty.
+func object(required []string, props map[string]any) map[string]any {
+	o := map[string]any{keyType: "object"}
+	if len(required) > 0 {
+		o["required"] = required
+	}
+	if len(props) > 0 {
+		o["properties"] = props
+	}
+	return o
+}
+
+// schema is values.schema.json: it requires what the operator owes, a Secret per secret setting and a gateway per route.
+func schema(c chart) []byte {
+	props := map[string]any{}
+	var required []string
+	if len(c.secrets) > 0 {
+		props[keySecret] = map[string]any{"anyOf": []any{
+			object([]string{"existing"}, map[string]any{"existing": map[string]any{keyType: "string", "minLength": 1}}),
+			object([]string{keyData}, map[string]any{keyData: object(c.secrets, nil)}),
+		}}
+		required = append(required, keySecret)
+	}
+	routes := map[string]any{}
+	for name, r := range c.values.Routes {
+		owed := []string{keyParentRefs}
+		if len(r.Hostnames) == 0 {
+			owed = append(owed, keyHostnames)
+		}
+		nonEmpty := map[string]any{keyType: "array", "minItems": 1}
+		routes[name] = object(owed, map[string]any{keyParentRefs: nonEmpty, keyHostnames: nonEmpty})
+	}
+	if len(routes) > 0 {
+		props[keyRoutes] = object(deployunit.SortedKeys(routes), routes)
+		required = append(required, keyRoutes)
+	}
+	doc := object([]string{libraryName}, map[string]any{libraryName: object(required, props)})
+	doc["$comment"], doc["$schema"] = core.MarkerInner, jsonSchemaDialect
+	body, _ := json.MarshalIndent(doc, "", "  ")
+	return append(body, '\n')
+}
+
+// readme is the chart README: what it runs and what the operator supplies, in English only.
+func readme(pf *projectfile.Document, l *lowering, c chart) []byte {
+	var b strings.Builder
+	b.WriteString(core.ManagedREUSEHeader(pf))
+	fmt.Fprintf(&b, "# %s\n\n%s\n\n", c.unit, description(pf, l, c))
+	fmt.Fprintf(&b, "Generated by `pf-bridge helm` from `%s` on the `%s` library chart %s.\n\n", deployNS, libraryName, libraryVersion)
+	fmt.Fprintf(&b, "## Image\n\n`%s:%s`, pinned by digest when the chart is published.\n\n", l.repo, l.tag)
+	b.WriteString("## Values the operator supplies\n\n")
+	if len(c.secrets) == 0 && len(c.values.Routes) == 0 {
+		b.WriteString("None.\n\n")
+	}
+	for _, key := range c.secrets {
+		fmt.Fprintf(&b, "- `projectfile.secret.data.%s`, or one Secret for every key named in `projectfile.secret.existing`.\n", key)
+	}
+	for _, name := range deployunit.SortedKeys(c.values.Routes) {
+		fmt.Fprintf(&b, "- `projectfile.routes.%s.parentRefs`, the Gateway that serves it", name)
+		if len(c.values.Routes[name].Hostnames) == 0 {
+			fmt.Fprintf(&b, ", and `projectfile.routes.%s.hostnames`", name)
+		}
+		b.WriteString(".\n")
+	}
+	if len(c.secrets)+len(c.values.Routes) > 0 {
+		b.WriteString("\n`ci/test-values.yaml` fills each with a placeholder for lint and template runs.\n\n")
+	}
+	fmt.Fprintf(&b, "## Install\n\nName the release `%s`: a unit that needs this one reaches it by that name.\n", c.unit)
+	return []byte(b.String())
+}

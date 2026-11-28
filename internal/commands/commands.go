@@ -21,6 +21,7 @@ import (
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/funding"         // registers the funding bridge
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/fundingjson"     // registers the fundingjson bridge
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/gitattributes"   // registers the gitattributes bridge
+	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/helm"            // registers the helm bridge
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/ignore"          // registers the ignore bridge
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/license"         // registers the license bridge
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/npm"             // registers the npm bridge
@@ -56,6 +57,7 @@ var Mains = map[string]func(string){
 	"funding":         bridgerun.Main,
 	"fundingjson":     bridgerun.Main,
 	"gitattributes":   bridgerun.Main,
+	"helm":            bridgerun.Main,
 	"ignore":          bridgerun.Main,
 	"license":         bridgerun.Main,
 	"npm":             bridgerun.Main,

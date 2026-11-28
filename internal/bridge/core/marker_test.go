@@ -35,6 +35,7 @@ func TestHasMarkerRecognizesAllForms(t *testing.T) {
 		{MarkerHTML + "\nbody\n", true},
 		{MarkerInner + "\nbody\n", true},
 		{MarkerSlash + "\nbody\n", true},
+		{"{\n  " + MarkerJSON + "\n  \"type\": \"object\"\n}\n", true},
 		{mergedHeader, true},
 		{"no marker here at all\n", false},
 		{"", false},
