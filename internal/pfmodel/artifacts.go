@@ -67,6 +67,8 @@ type Artifact struct {
 	Module   string
 	Version  string
 	Ports    []ArtifactPort
+	// Settings are the configuration inputs a running artifact reads, keyed by setting name.
+	Settings map[string]ArtifactSetting
 	// Architecture and OperatingSystem override the project-level platform lists for this artifact alone.
 	Architecture    []string
 	OperatingSystem []string
@@ -79,6 +81,14 @@ type ArtifactPort struct {
 	Port     int
 	Name     string
 	Protocol string
+	// Speaks is the application protocol (`http`, `resp`, `postgresql`); Protocol stays the transport.
+	Speaks string
+}
+
+// ArtifactSetting is one configuration input: the environment name it is read from, and whether it is a secret.
+type ArtifactSetting struct {
+	Env    string
+	Secret bool
 }
 
 // GetArtifacts parses `org.projectfile.artifacts` into the declared artifacts,
@@ -122,6 +132,7 @@ func GetArtifacts(doc *projectfile.Document) ([]Artifact, error) {
 			Module:          strVal(em, "module"),
 			Version:         strVal(em, "version"),
 			Ports:           parseArtifactPorts(em),
+			Settings:        parseArtifactSettings(em),
 			Architecture:    strListVal(em, "architecture"),
 			OperatingSystem: strListVal(em, "operating-system"),
 		})
@@ -168,7 +179,26 @@ func parseArtifactPorts(em map[string]any) []ArtifactPort {
 			Port:     n,
 			Name:     strVal(pm, "name"),
 			Protocol: strVal(pm, "protocol"),
+			Speaks:   strVal(pm, "speaks"),
 		})
+	}
+	return out
+}
+
+// parseArtifactSettings reads an artifact's `settings` map; nil when absent.
+func parseArtifactSettings(em map[string]any) map[string]ArtifactSetting {
+	raw, ok := em["settings"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := make(map[string]ArtifactSetting, len(raw))
+	for name, v := range raw {
+		sm, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		secret, _ := sm["secret"].(bool)
+		out[name] = ArtifactSetting{Env: strVal(sm, "env"), Secret: secret}
 	}
 	return out
 }

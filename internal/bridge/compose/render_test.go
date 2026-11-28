@@ -1,0 +1,236 @@
+// SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+//
+// SPDX-License-Identifier: MIT
+
+package compose
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"kiota.ch/projectfile/core/v2/pkg/projectfile"
+	"projectfile.org/projectfile/bridge/v4/internal/bridge/core"
+	"projectfile.org/projectfile/bridge/v4/internal/pfmodel"
+)
+
+const (
+	testImage  = "registry.test/o/app:latest"
+	keyShape   = "shape"
+	keyRuns    = "runs"
+	keyOffers  = "offers"
+	keyNeeds   = "needs"
+	artApp     = "app"
+	unitWeb    = "web"
+	portHTTP   = "http"
+	keyPort    = "port"
+	offerSite  = "site"
+	keyHost    = "host"
+	keyWorth   = "worth"
+	domainExpr = "${domain}"
+)
+
+// doc builds a document with one `app` artifact (an http port, a udp port, two settings), the given units and extras.
+func doc(units map[string]any, extra map[string]any) *projectfile.Document {
+	exts := map[string]any{
+		pfmodel.SinksExtensionNS: map[string]any{"r": map[string]any{"ref": "registry.test/${path}:${tag}", "role": "primary"}},
+		pfmodel.ImageExtensionNS: map[string]any{"path": "o/app", "tag": "latest"},
+		pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{
+			"kind": "service",
+			"ports": []any{
+				map[string]any{keyPort: 8080, "name": portHTTP, "protocol": "tcp", "speaks": portHTTP},
+				map[string]any{keyPort: 51820, "name": "wg", "protocol": "udp"},
+			},
+			"settings": map[string]any{
+				"password": map[string]any{"env": "APP_DB_PASSWORD", "secret": true},
+				keyHost:    map[string]any{"env": "APP_DB_HOST"},
+			},
+		}},
+		pfmodel.DeployExtensionNS: units,
+		pfmodel.HealthExtensionNS: map[string]any{"readiness": map[string]any{"command": []any{"readycheck.d"}}},
+	}
+	for k, v := range extra {
+		exts[k] = v
+	}
+	return &projectfile.Document{Identity: projectfile.Identity{Name: artApp}, Extensions: exts}
+}
+
+func unit(fields map[string]any) map[string]any {
+	out := map[string]any{keyRuns: artApp, keyShape: "singleton"}
+	for k, v := range fields {
+		out[k] = v
+	}
+	return out
+}
+
+func renderString(t *testing.T, pf *projectfile.Document) string {
+	t.Helper()
+	body, err := render(pf)
+	require.NoError(t, err)
+	return string(body)
+}
+
+func TestRenderNoDeployIsNothing(t *testing.T) {
+	pf := doc(nil, nil)
+	delete(pf.Extensions, pfmodel.DeployExtensionNS)
+	body, err := render(pf)
+	require.NoError(t, err)
+	assert.Nil(t, body)
+}
+
+func TestRenderHardenedDefaults(t *testing.T) {
+	body := renderString(t, doc(map[string]any{unitWeb: unit(nil)}, nil))
+	assert.Contains(t, body, core.Marker)
+	assert.Contains(t, body, "  web:\n    image: "+testImage+"\n")
+	for _, want := range []string{"read_only: true", "cap_drop: [ALL]", "no-new-privileges:true", `restart: "unless-stopped"`, `test: ["CMD", "readycheck.d"]`} {
+		assert.Contains(t, body, want)
+	}
+	assert.Contains(t, body, "cpus: \"1.0\"\n          memory: 1g", "an absent size is the small class")
+	assert.Contains(t, body, "- /tmp:size=256m\n      - /run/b19:size=128m")
+}
+
+func TestRenderSizeEdges(t *testing.T) {
+	nano := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{"size": "nano"})}, nil))
+	assert.Contains(t, nano, "cpus: \"0.25\"\n          memory: 128m")
+	assert.Contains(t, nano, "- /tmp:size=32m\n      - /run/b19:size=16m")
+	huge := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{"size": "2xlarge"})}, nil))
+	assert.Contains(t, huge, "cpus: \"8.0\"\n          memory: 16g")
+}
+
+func TestMebibytesEdges(t *testing.T) {
+	assert.Equal(t, "1023m", mebibytes(1023))
+	assert.Equal(t, "1g", mebibytes(1024))
+	assert.Equal(t, "1536m", mebibytes(1536))
+	assert.Equal(t, "2g", mebibytes(2048))
+}
+
+func TestRenderShapes(t *testing.T) {
+	once := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyShape: "once"})}, nil))
+	assert.Contains(t, once, `restart: "no"`)
+	for _, shape := range []string{"scheduled", "per-machine"} {
+		_, err := render(doc(map[string]any{unitWeb: unit(map[string]any{keyShape: shape, "every": "P1D"})}, nil))
+		require.Error(t, err, shape)
+		assert.Contains(t, err.Error(), "org.projectfile.deploy.web.shape: compose cannot run a \""+shape+"\" unit")
+	}
+}
+
+func TestRenderOffersByAudience(t *testing.T) {
+	offers := map[string]any{
+		offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": "${public-domain}"},
+		"admin":   map[string]any{keyPort: portHTTP, "to": "operators"},
+		"tunnel":  map[string]any{keyPort: "wg", "to": "peers"},
+		"private": map[string]any{keyPort: portHTTP, "to": "units"},
+	}
+	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil))
+	assert.Contains(t, body, `- "127.0.0.1:8080:8080"`)
+	assert.Contains(t, body, `- "51820:51820/udp"`)
+	assert.NotContains(t, body, `- "8080:8080"`, "a units-only or routed offer publishes no port")
+	assert.Contains(t, body, "traefik.http.routers.web-site.rule: \"Host(`${PUBLIC_DOMAIN:?PUBLIC_DOMAIN is required}`)\"")
+	assert.Contains(t, body, `traefik.http.services.web-site.loadbalancer.server.port: "8080"`)
+}
+
+func TestRenderPublicRoutePortOption(t *testing.T) {
+	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": domainExpr}}
+	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{"compose": map[string]any{"public": "port"}}}
+	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, option))
+	assert.Contains(t, body, `- "8080:8080"`)
+	assert.NotContains(t, body, "traefik.")
+}
+
+func TestRenderRefusesOperatorPublicName(t *testing.T) {
+	offers := map[string]any{"admin": map[string]any{keyPort: portHTTP, "to": "operators", "at": domainExpr}}
+	_, err := render(doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "org.projectfile.deploy.web.offers.admin.at: compose cannot restrict")
+}
+
+func TestRenderKeeps(t *testing.T) {
+	keeps := map[string]any{
+		"db":      map[string]any{"at": "/app/db", keyWorth: "irreplaceable"},
+		"scratch": map[string]any{"at": "/app/scratch", keyWorth: "disposable"},
+		"logs":    map[string]any{"at": "/app/logs", "backup": map[string]any{"lose-at-most": "P1D", "keep": "P30D", "elsewhere": true}},
+	}
+	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{"keeps": keeps})}, nil))
+	assert.Contains(t, body, "- web-db:/app/db\n      - web-logs:/app/logs\n      - /app/scratch\n")
+	assert.Contains(t, body, "  web-db:\n    labels:\n      org.projectfile.deploy.worth: \"irreplaceable\"\n")
+	assert.Contains(t, body, "org.projectfile.deploy.backup.elsewhere: \"true\"\n      org.projectfile.deploy.backup.keep: \"P30D\"\n      org.projectfile.deploy.backup.lose-at-most: \"P1D\"")
+	assert.NotContains(t, body, "web-scratch")
+}
+
+func TestRenderSettingsAndUnitNeeds(t *testing.T) {
+	units := map[string]any{
+		"db":    unit(nil),
+		"setup": unit(map[string]any{keyShape: "once"}),
+		unitWeb: unit(map[string]any{keyNeeds: map[string]any{
+			"store":   map[string]any{"is": "unit:db", "fills": map[string]any{keyHost: keyHost}},
+			"migrate": "unit:setup",
+		}}),
+	}
+	body := renderString(t, doc(units, nil))
+	assert.Contains(t, body, "depends_on:\n      setup:\n        condition: service_completed_successfully\n      db:\n        condition: service_healthy\n")
+	assert.Contains(t, body, "environment:\n      APP_DB_HOST: \"db\"\n    secrets:\n      - app.db.password\n")
+	assert.Contains(t, body, "secrets:\n  app.db.password:\n    file: ../.secrets/app/db/password\n")
+	assert.Contains(t, body, "  db:\n", "the operator's environment passes through bare on units no need fills")
+	assert.Contains(t, body, "      APP_DB_HOST:\n")
+}
+
+func TestRenderRefusesKnownValueIntoSecret(t *testing.T) {
+	units := map[string]any{
+		"db":    unit(nil),
+		unitWeb: unit(map[string]any{keyNeeds: map[string]any{"store": map[string]any{"is": "unit:db", "fills": map[string]any{keyHost: "password"}}}}),
+	}
+	_, err := render(doc(units, nil))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "org.projectfile.deploy.web.needs: compose cannot write the known value")
+}
+
+func TestRenderTrust(t *testing.T) {
+	trust := map[string]any{"is": "exposed", "requires": []any{"network-admin", "tun-device"}}
+	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": trust})}, nil))
+	assert.Contains(t, body, "cap_add:\n      - NET_ADMIN\n    devices:\n      - /dev/net/tun\n")
+	bad := map[string]any{"is": "internal", "requires": []any{"raw-disk"}}
+	_, err := render(doc(map[string]any{unitWeb: unit(map[string]any{"trust": bad})}, nil))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `org.projectfile.deploy.web.trust.requires: compose cannot grant "raw-disk"`)
+}
+
+func TestRenderNeedsAnImage(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
+	delete(pf.Extensions, pfmodel.SinksExtensionNS)
+	delete(pf.Extensions, pfmodel.ImageExtensionNS)
+	_, err := render(pf)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "compose needs an image")
+}
+
+func TestDefaultCell(t *testing.T) {
+	ci := map[string]any{"matrix": map[string]any{"axes": map[string]any{"SERIES": []any{"19", "18"}}}}
+	pf := &projectfile.Document{Extensions: map[string]any{"org.projectfile.ci": ci}}
+	assert.Equal(t, "r/pg:pg19", defaultCell(pf, "r/pg:pg{SERIES}"), "no build arg takes the first axis value")
+	pf.Extensions["org.projectfile.build"] = map[string]any{"args": map[string]any{"SERIES": "18"}}
+	assert.Equal(t, "r/pg:pg18", defaultCell(pf, "r/pg:pg{SERIES}"), "the build arg is the default")
+}
+
+// TestRenderPassesComposeConfig runs `docker compose config` on a full render when docker is present.
+func TestRenderPassesComposeConfig(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skipf("docker not on PATH: %v", err)
+	}
+	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": domainExpr}}
+	keeps := map[string]any{"db": map[string]any{"at": "/app/db", keyWorth: "rebuildable"}}
+	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers, "keeps": keeps})}, nil))
+	dir := t.TempDir()
+	file := filepath.Join(dir, "example.yaml")
+	require.NoError(t, os.WriteFile(file, []byte(body), 0o600))
+	cmd := exec.Command("docker", "compose", "--project-directory", dir, "--file", file, "config", "--quiet")
+	cmd.Env = append(os.Environ(), "DOMAIN=example.test")
+	out, err := cmd.CombinedOutput()
+	if err != nil && strings.Contains(string(out), "is not a docker command") {
+		t.Skipf("docker compose plugin missing: %s", out)
+	}
+	assert.NoError(t, err, string(out))
+}

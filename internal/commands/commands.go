@@ -13,6 +13,7 @@ import (
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/cff"             // registers the cff bridge
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/coc"             // registers the coc bridge
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/codeowners"      // registers the codeowners bridge
+	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/compose"         // registers the compose bridge
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/composer"        // registers the composer bridge
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/contributing"    // registers the contributing bridge
 	_ "projectfile.org/projectfile/bridge/v4/internal/bridge/dei"             // registers the dei bridge
@@ -47,6 +48,7 @@ var Mains = map[string]func(string){
 	"cff":             bridgerun.Main,
 	"coc":             bridgerun.Main,
 	"codeowners":      bridgerun.Main,
+	"compose":         bridgerun.Main,
 	"composer":        bridgerun.Main,
 	"contributing":    bridgerun.Main,
 	"dei":             bridgerun.Main,

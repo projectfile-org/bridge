@@ -1,0 +1,185 @@
+// SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
+//
+// SPDX-License-Identifier: MIT
+
+package pfmodel
+
+import (
+	"sort"
+
+	"kiota.ch/projectfile/core/v2/pkg/projectfile"
+)
+
+// DeployUnit is one running part of a project, a key of org.projectfile.deploy.
+type DeployUnit struct {
+	Name   string
+	Runs   string
+	Shape  string
+	Every  string
+	At     string
+	Size   string
+	Keeps  []DeployKeep
+	Offers []DeployOffer
+	Needs  []DeployNeed
+	Trust  DeployTrust
+}
+
+// DeployKeep is one thing a unit keeps: a path and either a worth class or an explicit backup norm.
+type DeployKeep struct {
+	Name   string
+	At     string
+	Worth  string
+	Backup map[string]string
+}
+
+// DeployOffer is one thing a unit serves: an artifact port name, an audience and an optional public name.
+type DeployOffer struct {
+	Name string
+	Port string
+	To   string
+	At   string
+}
+
+// DeployNeed is one thing a unit needs: a capability (or `unit:<name>`) and the settings it fills, by part.
+type DeployNeed struct {
+	Name  string
+	Is    string
+	Fills map[string]string
+}
+
+// DeployTrust is how far a unit is trusted and the powers it cannot run without.
+type DeployTrust struct {
+	Is       string
+	Requires []string
+}
+
+// HealthCheck is one exec-form check command; nil when the signal is absent.
+type HealthCheck []string
+
+// GetDeployUnits parses org.projectfile.deploy into units sorted by name; nil when absent.
+func GetDeployUnits(doc *projectfile.Document) ([]DeployUnit, error) {
+	m, present, err := lookupNS(doc, DeployExtensionNS)
+	if err != nil || !present {
+		return nil, err
+	}
+	out := make([]DeployUnit, 0, len(m))
+	for _, name := range sortedMapKeys(m) {
+		um, ok := m[name].(map[string]any)
+		if !ok {
+			continue
+		}
+		out = append(out, DeployUnit{
+			Name:   name,
+			Runs:   strVal(um, "runs"),
+			Shape:  strVal(um, "shape"),
+			Every:  strVal(um, "every"),
+			At:     strVal(um, "at"),
+			Size:   strVal(um, "size"),
+			Keeps:  parseKeeps(um),
+			Offers: parseOffers(um),
+			Needs:  parseNeeds(um),
+			Trust:  parseTrust(um["trust"]),
+		})
+	}
+	return out, nil
+}
+
+// Readiness returns the readiness check for an artifact: its override, else the project-level one.
+func Readiness(doc *projectfile.Document, artifact string) (HealthCheck, error) {
+	m, present, err := lookupNS(doc, HealthExtensionNS)
+	if err != nil || !present {
+		return nil, err
+	}
+	overrides, _ := m["artifacts"].(map[string]any)
+	if own, ok := overrides[artifact].(map[string]any); ok {
+		if c := checkVal(own, "readiness"); c != nil {
+			return c, nil
+		}
+	}
+	return checkVal(m, "readiness"), nil
+}
+
+// checkVal reads `<key>.command` as an exec-form list.
+func checkVal(m map[string]any, key string) HealthCheck {
+	cm, ok := m[key].(map[string]any)
+	if !ok {
+		return nil
+	}
+	return strListVal(cm, "command")
+}
+
+func parseKeeps(um map[string]any) []DeployKeep {
+	m, _ := um["keeps"].(map[string]any)
+	var out []DeployKeep
+	for _, name := range sortedMapKeys(m) {
+		km, _ := m[name].(map[string]any)
+		backup, _ := km["backup"].(map[string]any)
+		var norm map[string]string
+		for k, v := range backup {
+			if norm == nil {
+				norm = map[string]string{}
+			}
+			norm[k] = scalarString(v)
+		}
+		out = append(out, DeployKeep{Name: name, At: strVal(km, "at"), Worth: strVal(km, "worth"), Backup: norm})
+	}
+	return out
+}
+
+func parseOffers(um map[string]any) []DeployOffer {
+	m, _ := um["offers"].(map[string]any)
+	var out []DeployOffer
+	for _, name := range sortedMapKeys(m) {
+		om, _ := m[name].(map[string]any)
+		out = append(out, DeployOffer{Name: name, Port: strVal(om, "port"), To: strVal(om, "to"), At: strVal(om, "at")})
+	}
+	return out
+}
+
+func parseNeeds(um map[string]any) []DeployNeed {
+	m, _ := um["needs"].(map[string]any)
+	var out []DeployNeed
+	for _, name := range sortedMapKeys(m) {
+		if s, ok := m[name].(string); ok {
+			out = append(out, DeployNeed{Name: name, Is: s})
+			continue
+		}
+		nm, _ := m[name].(map[string]any)
+		out = append(out, DeployNeed{Name: name, Is: strVal(nm, "is"), Fills: strMapVal(nm, "fills")})
+	}
+	return out
+}
+
+// parseTrust reads the bare-word or object form; absent is `exposed` with no powers.
+func parseTrust(v any) DeployTrust {
+	switch t := v.(type) {
+	case string:
+		return DeployTrust{Is: t}
+	case map[string]any:
+		return DeployTrust{Is: strVal(t, "is"), Requires: strListVal(t, "requires")}
+	}
+	return DeployTrust{Is: "exposed"}
+}
+
+// scalarString renders a YAML scalar (string, bool, number) as text.
+func scalarString(v any) string {
+	switch s := v.(type) {
+	case string:
+		return s
+	case bool:
+		if s {
+			return "true"
+		}
+		return "false"
+	}
+	return ""
+}
+
+func sortedMapKeys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

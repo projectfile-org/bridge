@@ -50,6 +50,8 @@ const (
 	FragmentsExtensionNS        = "org.projectfile.fragments"
 	PagesExtensionNS            = "org.projectfile.pages"
 	ArtifactsExtensionNS        = "org.projectfile.artifacts"
+	DeployExtensionNS           = "org.projectfile.deploy"
+	HealthExtensionNS           = "org.projectfile.health"
 	AcknowledgementsExtensionNS = "org.projectfile.acknowledgements"
 	BridgeExtensionNS           = "org.projectfile.bridge"
 
