@@ -230,6 +230,7 @@ func TestRenderUnitNeeds(t *testing.T) {
 func TestRenderChartName(t *testing.T) {
 	one := renderFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))
 	assert.Contains(t, one[webChart], "name: app\n", "a project's only unit takes the project name")
+	assert.Contains(t, one[".helm/app/README.md"], "# `app`\n", "the README heading sets the chart name as code")
 	two := renderFiles(t, doc(map[string]any{unitWeb: unit(nil), "cache": unit(nil)}, nil))
 	assert.Contains(t, two[".helm/app-web/Chart.yaml"], "name: app-web\n", "with two units each chart joins project and unit")
 	assert.Contains(t, two[".helm/app-cache/Chart.yaml"], "name: app-cache\n")
