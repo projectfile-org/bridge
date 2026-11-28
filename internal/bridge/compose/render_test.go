@@ -207,14 +207,6 @@ func TestRenderNeedsAnImage(t *testing.T) {
 	assert.Contains(t, err.Error(), "compose needs an image")
 }
 
-func TestDefaultCell(t *testing.T) {
-	ci := map[string]any{"matrix": map[string]any{"axes": map[string]any{"SERIES": []any{"19", "18"}}}}
-	pf := &projectfile.Document{Extensions: map[string]any{"org.projectfile.ci": ci}}
-	assert.Equal(t, "r/pg:pg19", defaultCell(pf, "r/pg:pg{SERIES}"), "no build arg takes the first axis value")
-	pf.Extensions["org.projectfile.build"] = map[string]any{"args": map[string]any{"SERIES": "18"}}
-	assert.Equal(t, "r/pg:pg18", defaultCell(pf, "r/pg:pg{SERIES}"), "the build arg is the default")
-}
-
 // TestRenderPassesComposeConfig runs `docker compose config` on a full render when docker is present.
 func TestRenderPassesComposeConfig(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {

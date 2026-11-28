@@ -9,19 +9,17 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/genlog"
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
 	"projectfile.org/projectfile/bridge/v4/internal/bridge/core"
-	"projectfile.org/projectfile/bridge/v4/internal/derive/ocisinks"
+	"projectfile.org/projectfile/bridge/v4/internal/derive/deployunit"
 	"projectfile.org/projectfile/bridge/v4/internal/pfmodel"
 )
 
 const (
-	deployNS    = pfmodel.DeployExtensionNS
-	defaultSize = "small"
+	deployNS = pfmodel.DeployExtensionNS
 	// routeTraefik lowers a public named offer to Traefik router labels, routePort to a published port.
 	routeTraefik = "traefik"
 	routePort    = "port"
@@ -36,17 +34,6 @@ const (
 	audiencePeer = "peers"
 	yes          = "true"
 )
-
-// preset is one fleet size class: a CPU ceiling and a memory ceiling in MiB.
-type preset struct {
-	cpus      string
-	memoryMiB int
-}
-
-var presets = map[string]preset{
-	"nano": {"0.25", 128}, "micro": {"0.5", 256}, "tiny": {"0.5", 512}, "small": {"1.0", 1024},
-	"medium": {"2.0", 2048}, "large": {"2.0", 4096}, "xlarge": {"4.0", 8192}, "2xlarge": {"8.0", 16384},
-}
 
 // powers maps each `trust.requires` word to the compose grant it needs.
 var powers = map[string]func(*service){
@@ -106,7 +93,7 @@ func render(pf *projectfile.Document) ([]byte, error) {
 	for _, u := range units {
 		l.units[u.Name] = u
 	}
-	if l.image = primaryRef(pf); l.image == "" {
+	if l.image = deployunit.PrimaryRef(pf); l.image == "" {
 		return nil, fmt.Errorf("%s: compose needs an image, and org.projectfile.sinks composes no primary ref", deployNS)
 	}
 	services := make([]service, 0, len(units))
@@ -132,42 +119,6 @@ func routeOption(pf *projectfile.Document) string {
 	return route
 }
 
-// primaryRef returns the composed ref of the sink whose role is primary.
-func primaryRef(pf *projectfile.Document) string {
-	refs := ocisinks.Refs(pf)
-	names := make([]string, 0, len(refs))
-	for name := range refs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		entry, _ := refs[name].(map[string]any)
-		ref, _ := entry[pfmodel.SinkRefKey].(string)
-		genlog.Debug("compose: sink candidate", "sink", name, "role", entry[pfmodel.SinkRoleKey], "ref", ref)
-		if entry[pfmodel.SinkRoleKey] == pfmodel.SinkRolePrimary {
-			return defaultCell(pf, ref)
-		}
-	}
-	return ""
-}
-
-// defaultCell fills each `{AXIS}` placeholder with the axis default: its build arg, else its first value.
-func defaultCell(pf *projectfile.Document, ref string) string {
-	raw, _ := projectfile.LookupExtension(pf, "org.projectfile.build")
-	build, _ := raw.(map[string]any)
-	args, _ := build["args"].(map[string]any)
-	axes := pfmodel.MatrixAxes(pf, "org.projectfile.ci")
-	for _, axis := range sortedKeys(axes) {
-		value := pfmodel.ScalarToString(args[axis])
-		if value == "" && len(axes[axis]) > 0 {
-			value = axes[axis][0]
-		}
-		genlog.Debug("compose: image axis default", "axis", axis, "value", value)
-		ref = strings.ReplaceAll(ref, "{"+axis+"}", value)
-	}
-	return ref
-}
-
 func (l *lowering) fail(format string, args ...any) {
 	l.errs = append(l.errs, fmt.Errorf(format, args...))
 }
@@ -191,15 +142,15 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	}
 	size := u.Size
 	if size == "" {
-		size = defaultSize
+		size = deployunit.DefaultSize
 	}
-	p, ok := presets[size]
+	p, ok := deployunit.Presets[size]
 	if !ok {
 		l.fail("%s.size: compose knows no size class %q", at, size)
-		p = presets[defaultSize]
+		p = deployunit.Presets[deployunit.DefaultSize]
 	}
-	s.cpus, s.memory = p.cpus, mebibytes(p.memoryMiB)
-	s.tmpfs = []string{"/tmp:size=" + mebibytes(p.memoryMiB/4), "/run/b19:size=" + mebibytes(p.memoryMiB/8)}
+	s.cpus, s.memory = p.CPUs, mebibytes(p.MemoryMiB)
+	s.tmpfs = []string{"/tmp:size=" + mebibytes(p.MemoryMiB/4), "/run/b19:size=" + mebibytes(p.MemoryMiB/8)}
 	l.health(&s, u.Runs)
 	l.trust(&s, at, u.Trust)
 	l.keeps(&s, at, u.Keeps)
@@ -246,7 +197,7 @@ func (l *lowering) keeps(s *service, at string, keeps []pfmodel.DeployKeep) {
 		if k.Worth != "" {
 			v.labels = append(v.labels, pair{labelPrefix + "worth", k.Worth})
 		}
-		for _, key := range sortedKeys(k.Backup) {
+		for _, key := range deployunit.SortedKeys(k.Backup) {
 			v.labels = append(v.labels, pair{labelPrefix + "backup." + key, k.Backup[key]})
 		}
 		if len(v.labels) == 0 {
@@ -261,7 +212,7 @@ func (l *lowering) keeps(s *service, at string, keeps []pfmodel.DeployKeep) {
 func (l *lowering) offers(s *service, at string, artifact pfmodel.Artifact, offers []pfmodel.DeployOffer) {
 	for _, o := range offers {
 		field := at + ".offers." + o.Name
-		port, ok := namedPort(artifact, o.Port)
+		port, ok := deployunit.NamedPort(artifact, o.Port)
 		genlog.Debug("compose: offer", "unit", s.name, "offer", o.Name, "port", o.Port, "to", o.To, "at", o.At, "route", l.route)
 		if !ok {
 			l.fail("%s.port: compose finds no port %q on artifact %q", field, o.Port, artifact.Key)
@@ -321,7 +272,7 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 			literal[setting] = target
 		}
 	}
-	for _, name := range sortedKeys(artifact.Settings) {
+	for _, name := range deployunit.SortedKeys(artifact.Settings) {
 		set := artifact.Settings[name]
 		value, known := literal[name]
 		genlog.Debug("compose: setting", "unit", s.name, "setting", name, "env", set.Env, "secret", set.Secret, "known", known)
@@ -357,30 +308,12 @@ func (l *lowering) condition(target string) string {
 	return "service_started"
 }
 
-func namedPort(a pfmodel.Artifact, name string) (pfmodel.ArtifactPort, bool) {
-	for _, p := range a.Ports {
-		if p.Name == name {
-			return p, true
-		}
-	}
-	return pfmodel.ArtifactPort{}, false
-}
-
 // mebibytes spells a MiB count the way compose reads it: whole GiB as `g`, else `m`.
 func mebibytes(n int) string {
 	if n >= 1024 && n%1024 == 0 {
 		return fmt.Sprintf("%dg", n/1024)
 	}
 	return fmt.Sprintf("%dm", n)
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // write emits the compose file: doc start, REUSE header, banner, services, volumes, secrets.
@@ -401,7 +334,7 @@ func write(pf *projectfile.Document, services []service, volumes []volume, secre
 	}
 	if len(secrets) > 0 {
 		b.WriteString("secrets:\n")
-		for _, name := range sortedKeys(secrets) {
+		for _, name := range deployunit.SortedKeys(secrets) {
 			fmt.Fprintf(&b, "  %s:\n    file: %s%s\n", name, secretsDir, strings.ReplaceAll(name, ".", "/"))
 		}
 	}
