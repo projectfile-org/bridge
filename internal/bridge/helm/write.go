@@ -147,7 +147,7 @@ func write(pf *projectfile.Document, l *lowering, c chart) map[string][]byte {
 		"ci/test-values.yaml":        yamlFile(pf, at+"ci/test-values.yaml", ciValues(c)),
 		"values.schema.json":         schema(c),
 		"values.schema.json.license": []byte(inner),
-		"templates/all.yaml":         []byte("{{- /*\n" + inner + "*/ -}}\n{{ include \"projectfile.all\" . }}\n"),
+		"templates/all.tpl":          []byte("{{- /*\n" + inner + "*/ -}}\n{{ include \"projectfile.all\" . }}\n"),
 		".helmignore":                []byte(banner(pf, at+".helmignore") + "ci/\n"),
 		"README.md":                  readme(pf, l, c),
 	}
