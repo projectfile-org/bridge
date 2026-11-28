@@ -68,6 +68,9 @@ Repository setup:
   releaserc        [ro]  .releaserc.yaml — one-way render
   vulnerabilities  [ro]  .grype.yaml, .trivyignore, audit-ci.jsonc, osv-scanner.toml — one-way render
   yamllint         [ro]  .yamllint — one-way render
+Other bridges:
+  compose  [ro]  .compose/example.yaml from org.projectfile.deploy units (one-way render)
+  helm     [ro]  .helm/<unit>/ Helm charts from org.projectfile.deploy units (one-way render)
 
 Help per bridge: pf-bridge <bridge> --help
 ```
