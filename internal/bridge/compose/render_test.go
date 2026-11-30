@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	keyCompose = "compose"
 	testImage  = "registry.test/o/app:latest"
 	keyShape   = "shape"
 	keyRuns    = "runs"
@@ -135,7 +136,7 @@ func TestRenderOffersByAudience(t *testing.T) {
 
 func TestRenderPublicRoutePortOption(t *testing.T) {
 	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": domainExpr}}
-	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{"compose": map[string]any{"public": "port"}}}
+	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{"public": "port"}}}
 	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, option))
 	assert.Contains(t, body, `- "8080:8080"`)
 	assert.NotContains(t, body, "traefik.")
@@ -232,4 +233,18 @@ func TestRenderStopGrace(t *testing.T) {
 	assert.NotContains(t, renderString(t, pf), "stop_grace_period", "no timeout leaves the runtime default")
 	pf.Extensions[pfmodel.HealthExtensionNS].(map[string]any)["stop-timeout"] = "PT20S"
 	assert.Contains(t, renderString(t, pf), "    stop_grace_period: 30s\n")
+}
+
+func TestRenderTraefikNetworkOption(t *testing.T) {
+	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": domainExpr}, "api": map[string]any{keyPort: portHTTP, "to": audienceAll, "at": "api.example.org"}}
+	units := map[string]any{unitWeb: unit(map[string]any{keyOffers: offers}), "worker": unit(nil)}
+	plain := renderString(t, doc(units, nil))
+	assert.NotContains(t, plain, "networks:", "no option leaves the default network alone")
+	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{"network": "edge"}}}
+	body := renderString(t, doc(units, option))
+	assert.Equal(t, 1, strings.Count(body, "    networks:\n      - default\n      - edge\n"), "only the routed unit joins, once for two routes")
+	assert.Equal(t, 1, strings.Count(body, "traefik.docker.network"))
+	assert.Contains(t, body, "networks:\n  default: {}\n  edge:\n    external: true\n")
+	ported := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{"network": "edge", "public": "port"}}}
+	assert.NotContains(t, renderString(t, doc(units, ported)), "networks:", "a published port routes no Traefik network")
 }
