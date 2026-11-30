@@ -50,6 +50,7 @@ type service struct {
 	name, image, restart string
 	cpus, memory         string
 	tmpfs, health        []string
+	stopGrace            string
 	capAdd, devices      []string
 	environment          []pair
 	secrets, volumes     []string
@@ -159,7 +160,7 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	return s
 }
 
-// health lowers the artifact's readiness check to a compose healthcheck.
+// health lowers the artifact's readiness check to a compose healthcheck and its stop-timeout to a stop grace period.
 func (l *lowering) health(s *service, artifact string) {
 	check, err := pfmodel.Readiness(l.pf, artifact)
 	if err != nil {
@@ -168,6 +169,14 @@ func (l *lowering) health(s *service, artifact string) {
 	genlog.Debug("compose: readiness", "artifact", artifact, "command", check)
 	if len(check) > 0 {
 		s.health = append([]string{"CMD"}, check...)
+	}
+	grace, err := pfmodel.StopGrace(l.pf, artifact)
+	if err != nil {
+		l.fail("%s: compose cannot read stop-timeout: %v", pfmodel.HealthExtensionNS, err)
+	}
+	genlog.Debug("compose: stop grace", "artifact", artifact, "grace", grace)
+	if grace > 0 {
+		s.stopGrace = fmt.Sprintf("%ds", int(grace.Seconds()))
 	}
 }
 
@@ -350,6 +359,9 @@ func writeService(b *strings.Builder, s service) {
 	fmt.Fprintf(b, "    deploy:\n      resources:\n        limits:\n          cpus: %q\n          memory: %s\n", s.cpus, s.memory)
 	if len(s.health) > 0 {
 		fmt.Fprintf(b, "    healthcheck:\n      test: [%s]\n", strings.Join(quoted(s.health), ", "))
+	}
+	if s.stopGrace != "" {
+		fmt.Fprintf(b, "    stop_grace_period: %s\n", s.stopGrace)
 	}
 	if len(s.dependsOn) > 0 {
 		b.WriteString("    depends_on:\n")

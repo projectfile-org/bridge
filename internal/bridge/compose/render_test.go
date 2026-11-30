@@ -226,3 +226,10 @@ func TestRenderPassesComposeConfig(t *testing.T) {
 	}
 	assert.NoError(t, err, string(out))
 }
+
+func TestRenderStopGrace(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
+	assert.NotContains(t, renderString(t, pf), "stop_grace_period", "no timeout leaves the runtime default")
+	pf.Extensions[pfmodel.HealthExtensionNS].(map[string]any)["stop-timeout"] = "PT20S"
+	assert.Contains(t, renderString(t, pf), "    stop_grace_period: 30s\n")
+}

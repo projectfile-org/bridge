@@ -165,7 +165,7 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 	return c
 }
 
-// health lowers the artifact's readiness and liveness checks to probe commands and its answers check to the helm test command.
+// health lowers the readiness and liveness checks to probes, answers to the helm test, and stop-timeout to the grace period.
 func (l *lowering) health(v *libValues, artifact string) {
 	ready, err := pfmodel.Readiness(l.pf, artifact)
 	if err != nil {
@@ -186,6 +186,12 @@ func (l *lowering) health(v *libValues, artifact string) {
 	if len(answers) > 0 {
 		v.Test = &libTest{Command: answers}
 	}
+	grace, err := pfmodel.StopGrace(l.pf, artifact)
+	if err != nil {
+		l.fail("%s: helm cannot read stop-timeout: %v", pfmodel.HealthExtensionNS, err)
+	}
+	genlog.Debug("helm: grace period", "artifact", artifact, "grace", grace)
+	v.GracePeriod = int(grace.Seconds())
 }
 
 // trust adds each required power as a capability, failing on a word helm cannot grant.

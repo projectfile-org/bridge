@@ -332,3 +332,10 @@ func TestRenderWithoutChartsRetiresNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, out.Remove)
 }
+
+func TestRenderStopGrace(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
+	assert.NotContains(t, renderFiles(t, pf)[webValues], "terminationGracePeriodSeconds", "no timeout keeps the library default")
+	pf.Extensions[pfmodel.HealthExtensionNS].(map[string]any)["stop-timeout"] = "PT20S"
+	assert.Contains(t, renderFiles(t, pf)[webValues], "  terminationGracePeriodSeconds: 30\n")
+}

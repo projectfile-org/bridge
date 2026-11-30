@@ -5,7 +5,11 @@
 package pfmodel
 
 import (
+	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
+	"time"
 
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
 )
@@ -97,6 +101,37 @@ func Liveness(doc *projectfile.Document, artifact string) (HealthCheck, error) {
 // Answers returns the client check run against each port of an artifact: its override, else the project-level one.
 func Answers(doc *projectfile.Document, artifact string) (HealthCheck, error) {
 	return signal(doc, artifact, "answers")
+}
+
+// StopGraceMargin is what a reader adds to a declared stop timeout before it kills the service.
+const StopGraceMargin = 10 * time.Second
+
+var stopTimeoutRE = regexp.MustCompile(`^PT(?:([0-9]+)H)?(?:([0-9]+)M)?(?:([0-9]+)S)?$`)
+
+// StopGrace returns an artifact's stop-timeout plus StopGraceMargin, or 0 when none is declared.
+func StopGrace(doc *projectfile.Document, artifact string) (time.Duration, error) {
+	m, present, err := lookupNS(doc, HealthExtensionNS)
+	if err != nil || !present {
+		return 0, err
+	}
+	raw := strVal(m, "stop-timeout")
+	overrides, _ := m["artifacts"].(map[string]any)
+	if own, ok := overrides[artifact].(map[string]any); ok && strVal(own, "stop-timeout") != "" {
+		raw = strVal(own, "stop-timeout")
+	}
+	if raw == "" {
+		return 0, nil
+	}
+	g := stopTimeoutRE.FindStringSubmatch(raw)
+	if g == nil || raw == "PT" {
+		return 0, fmt.Errorf("stop-timeout %q is not an ISO 8601 time duration", raw)
+	}
+	var d time.Duration
+	for i, unit := range []time.Duration{time.Hour, time.Minute, time.Second} {
+		n, _ := strconv.Atoi(g[i+1])
+		d += time.Duration(n) * unit
+	}
+	return d + StopGraceMargin, nil
 }
 
 // signal reads one health signal for an artifact: its override, else the project-level one.

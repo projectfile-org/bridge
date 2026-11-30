@@ -45,6 +45,7 @@ type libValues struct {
 	Persistence   map[string]libPersist `yaml:"persistence,omitempty"`
 	Probes        *libProbes            `yaml:"probes,omitempty"`
 	Test          *libTest              `yaml:"test,omitempty"`
+	GracePeriod   int                   `yaml:"terminationGracePeriodSeconds,omitempty"`
 	Capabilities  []string              `yaml:"capabilities,omitempty"`
 	Routes        map[string]libRoute   `yaml:"routes,omitempty"`
 	NetworkPolicy *libNetworkPolicy     `yaml:"networkPolicy,omitempty"`

@@ -6,6 +6,7 @@ package pfmodel_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,7 +14,10 @@ import (
 	"projectfile.org/projectfile/bridge/v4/internal/pfmodel"
 )
 
-const keyCommand = "command"
+const (
+	keyCommand     = "command"
+	keyStopTimeout = "stop-timeout"
+)
 
 func TestGetDeployUnits(t *testing.T) {
 	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.DeployExtensionNS: map[string]any{
@@ -71,4 +75,23 @@ func TestArtifactSettingsAndSpeaks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "resp", arts[0].Ports[0].Speaks)
 	assert.Equal(t, map[string]pfmodel.ArtifactSetting{"password": {Env: "P", Secret: true}, "user": {Env: "N"}}, arts[0].Settings)
+}
+
+func TestStopGrace(t *testing.T) {
+	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.HealthExtensionNS: map[string]any{
+		keyStopTimeout: "PT20S",
+		"artifacts":    map[string]any{"slow": map[string]any{keyStopTimeout: "PT1H2M3S"}, "bad": map[string]any{keyStopTimeout: "PT"}},
+	}}}
+	inherited, err := pfmodel.StopGrace(doc, "app")
+	require.NoError(t, err)
+	assert.Equal(t, 30*time.Second, inherited, "the project timeout plus the margin")
+	own, _ := pfmodel.StopGrace(doc, "slow")
+	assert.Equal(t, time.Hour+2*time.Minute+13*time.Second, own, "an override wins")
+	_, err = pfmodel.StopGrace(doc, "bad")
+	require.Error(t, err, "an empty time part is refused")
+	none, err := pfmodel.StopGrace(&projectfile.Document{}, "app")
+	require.NoError(t, err)
+	assert.Zero(t, none, "no timeout is no grace period")
+	zero, _ := pfmodel.StopGrace(&projectfile.Document{Extensions: map[string]any{pfmodel.HealthExtensionNS: map[string]any{keyStopTimeout: "PT0S"}}}, "app")
+	assert.Equal(t, pfmodel.StopGraceMargin, zero, "a zero timeout still gets the margin")
 }
