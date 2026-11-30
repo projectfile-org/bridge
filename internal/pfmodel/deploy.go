@@ -94,6 +94,11 @@ func Liveness(doc *projectfile.Document, artifact string) (HealthCheck, error) {
 	return signal(doc, artifact, "liveness")
 }
 
+// Answers returns the client check run against each port of an artifact: its override, else the project-level one.
+func Answers(doc *projectfile.Document, artifact string) (HealthCheck, error) {
+	return signal(doc, artifact, "answers")
+}
+
 // signal reads one health signal for an artifact: its override, else the project-level one.
 func signal(doc *projectfile.Document, artifact, key string) (HealthCheck, error) {
 	m, present, err := lookupNS(doc, HealthExtensionNS)

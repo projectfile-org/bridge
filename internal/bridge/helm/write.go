@@ -44,6 +44,7 @@ type libValues struct {
 	Scratch       []libScratch          `yaml:"scratch"`
 	Persistence   map[string]libPersist `yaml:"persistence,omitempty"`
 	Probes        *libProbes            `yaml:"probes,omitempty"`
+	Test          *libTest              `yaml:"test,omitempty"`
 	Capabilities  []string              `yaml:"capabilities,omitempty"`
 	Routes        map[string]libRoute   `yaml:"routes,omitempty"`
 	NetworkPolicy *libNetworkPolicy     `yaml:"networkPolicy,omitempty"`
@@ -86,6 +87,10 @@ type libPersist struct {
 type libProbes struct {
 	Readiness []string `yaml:"readiness,omitempty"`
 	Liveness  []string `yaml:"liveness,omitempty"`
+}
+
+type libTest struct {
+	Command []string `yaml:"command"`
 }
 
 type libRoute struct {

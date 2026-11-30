@@ -34,6 +34,7 @@ const (
 	webChart   = ".helm/app/Chart.yaml"
 	keyTag     = "tag"
 	keySize    = "size"
+	keyCommand = "command"
 )
 
 // doc builds a document at version 1.2.3 with one `app` artifact (an http port, a udp port, a secret password setting) and the given units.
@@ -54,8 +55,9 @@ func doc(units map[string]any, settings map[string]any) *projectfile.Document {
 		}},
 		pfmodel.DeployExtensionNS: units,
 		pfmodel.HealthExtensionNS: map[string]any{
-			"readiness": map[string]any{"command": []any{"readycheck.d"}},
-			"liveness":  map[string]any{"command": []any{"livecheck.d"}},
+			"readiness": map[string]any{keyCommand: []any{"readycheck.d"}},
+			"liveness":  map[string]any{keyCommand: []any{"livecheck.d"}},
+			"answers":   map[string]any{keyCommand: []any{"answercheck.d", "--tcp"}},
 		},
 	}
 	return &projectfile.Document{Identity: projectfile.Identity{Name: artApp, Version: "1.2.3"}, Extensions: exts}
@@ -119,6 +121,7 @@ func TestRenderValues(t *testing.T) {
 		"    - name: tmp\n      path: /tmp\n      sizeLimit: 32Mi\n    - name: b19\n      path: /run/b19\n      sizeLimit: 16Mi\n",
 		"  persistence:\n    data:\n      path: /app/data\n      worth: rebuildable\n",
 		"  probes:\n    readiness:\n      - readycheck.d\n    liveness:\n      - livecheck.d\n",
+		"  test:\n    command:\n      - answercheck.d\n      - --tcp\n",
 	} {
 		assert.Contains(t, values, want)
 	}
@@ -278,4 +281,10 @@ func TestRenderChartMeta(t *testing.T) {
 	pf.License = &projectfile.License{Spdx: "MIT"}
 	chart = renderFiles(t, pf)[webChart]
 	assert.Contains(t, chart, "annotations:\n  artifacthub.io/images: |\n    - name: app\n      image: registry.test:5000/o/app:1.2.3\n  artifacthub.io/license: MIT\n")
+}
+
+func TestRenderNoAnswersLeavesTestUnset(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
+	delete(pf.Extensions[pfmodel.HealthExtensionNS].(map[string]any), "answers")
+	assert.NotContains(t, renderFiles(t, pf)[webValues], "  test:\n")
 }

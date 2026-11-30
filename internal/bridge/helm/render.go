@@ -165,7 +165,7 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 	return c
 }
 
-// health lowers the artifact's readiness and liveness checks to probe commands.
+// health lowers the artifact's readiness and liveness checks to probe commands and its answers check to the helm test command.
 func (l *lowering) health(v *libValues, artifact string) {
 	ready, err := pfmodel.Readiness(l.pf, artifact)
 	if err != nil {
@@ -175,9 +175,16 @@ func (l *lowering) health(v *libValues, artifact string) {
 	if err != nil {
 		l.fail("%s: helm cannot read liveness: %v", pfmodel.HealthExtensionNS, err)
 	}
-	genlog.Debug("helm: probes", "artifact", artifact, "readiness", ready, "liveness", live)
+	answers, err := pfmodel.Answers(l.pf, artifact)
+	if err != nil {
+		l.fail("%s: helm cannot read answers: %v", pfmodel.HealthExtensionNS, err)
+	}
+	genlog.Debug("helm: probes", "artifact", artifact, "readiness", ready, "liveness", live, "answers", answers)
 	if len(ready)+len(live) > 0 {
 		v.Probes = &libProbes{Readiness: ready, Liveness: live}
+	}
+	if len(answers) > 0 {
+		v.Test = &libTest{Command: answers}
 	}
 }
 
