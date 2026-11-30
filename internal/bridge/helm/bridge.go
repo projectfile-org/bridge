@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"kiota.ch/projectfile/core/v2/pkg/genlog"
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
 	"projectfile.org/projectfile/bridge/v4/internal/bridge/core"
 )
@@ -37,10 +38,41 @@ func (Bridge) Exists(dir string) bool {
 	return err == nil
 }
 
-func (Bridge) Render(pf *projectfile.Document, _ core.Options) (core.Output, error) {
+func (Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output, error) {
 	files, err := render(pf)
-	if err != nil || files == nil {
+	if err != nil {
 		return core.Output{}, err
 	}
-	return core.Output{Files: files}, nil
+	remove := retired(opts.Dir, files)
+	if files == nil && remove == nil {
+		return core.Output{}, nil
+	}
+	return core.Output{Files: files, Remove: remove}, nil
+}
+
+// chartFiles names every file write renders inside a chart directory.
+var chartFiles = []string{"Chart.yaml", "values.yaml", "ci/test-values.yaml", "values.schema.json", "values.schema.json.license", "templates/all.tpl", ".helmignore", "README.md"}
+
+// retired marks for deletion every generated file of a chart directory under .helm/ that no unit renders any more.
+func retired(dir string, files map[string][]byte) map[string][]byte {
+	entries, err := os.ReadDir(filepath.Join(dir, root))
+	if err != nil {
+		genlog.Debug("helm: no chart directory to retire", "dir", dir, "err", err)
+		return nil
+	}
+	var out map[string][]byte
+	for _, e := range entries {
+		at := root + "/" + e.Name() + "/"
+		if _, kept := files[at+"Chart.yaml"]; kept || !e.IsDir() {
+			continue
+		}
+		genlog.Debug("helm: retire chart", "chart", e.Name())
+		if out == nil {
+			out = map[string][]byte{}
+		}
+		for _, name := range chartFiles {
+			out[at+name] = nil
+		}
+	}
+	return out
 }

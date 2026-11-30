@@ -6,6 +6,10 @@ package helm
 
 import (
 	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -287,4 +291,44 @@ func TestRenderNoAnswersLeavesTestUnset(t *testing.T) {
 	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
 	delete(pf.Extensions[pfmodel.HealthExtensionNS].(map[string]any), "answers")
 	assert.NotContains(t, renderFiles(t, pf)[webValues], "  test:\n")
+}
+
+func TestChartFilesNameEveryRenderedFile(t *testing.T) {
+	files := renderFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))
+	want := make([]string, 0, len(chartFiles))
+	for _, name := range chartFiles {
+		want = append(want, ".helm/app/"+name)
+	}
+	assert.ElementsMatch(t, want, slices.Collect(maps.Keys(files)))
+}
+
+func TestRenderRetiresAChartNoUnitRenders(t *testing.T) {
+	dir := t.TempDir()
+	for _, chart := range []string{"app", "gone"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".helm", chart), 0o750))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".helm", "stray.txt"), nil, 0o600))
+	out, err := Bridge{}.Render(doc(map[string]any{unitWeb: unit(nil)}, nil), core.Options{Dir: dir})
+	require.NoError(t, err)
+	assert.Len(t, out.Remove, len(chartFiles))
+	assert.Contains(t, out.Remove, ".helm/gone/Chart.yaml")
+	assert.Nil(t, out.Remove[".helm/gone/Chart.yaml"])
+	assert.NotContains(t, out.Remove, ".helm/app/Chart.yaml")
+}
+
+func TestRenderRetiresEveryChartWhenDeployIsGone(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".helm", "app"), 0o750))
+	pf := doc(nil, nil)
+	delete(pf.Extensions, pfmodel.DeployExtensionNS)
+	out, err := Bridge{}.Render(pf, core.Options{Dir: dir})
+	require.NoError(t, err)
+	assert.Nil(t, out.Files)
+	assert.Contains(t, out.Remove, ".helm/app/values.yaml")
+}
+
+func TestRenderWithoutChartsRetiresNothing(t *testing.T) {
+	out, err := Bridge{}.Render(doc(map[string]any{unitWeb: unit(nil)}, nil), core.Options{Dir: t.TempDir()})
+	require.NoError(t, err)
+	assert.Nil(t, out.Remove)
 }
