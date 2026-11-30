@@ -45,6 +45,7 @@ type chart struct {
 type lowering struct {
 	pf        *projectfile.Document
 	repo, tag string
+	gateway   map[string]string
 	artifacts map[string]pfmodel.Artifact
 	errs      []error
 }
@@ -64,7 +65,7 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 		return nil, fmt.Errorf("%s: helm needs identity.version for the chart version", deployNS)
 	}
 	ref := deployunit.PrimaryRef(pf)
-	l := &lowering{pf: pf, artifacts: map[string]pfmodel.Artifact{}, tag: releaseTag(pf)}
+	l := &lowering{pf: pf, artifacts: map[string]pfmodel.Artifact{}, tag: releaseTag(pf), gateway: gatewayOption(pf)}
 	if l.repo = repository(ref); l.repo == "" {
 		return nil, fmt.Errorf("%s: helm needs an image, and org.projectfile.sinks composes no primary ref", deployNS)
 	}
@@ -250,10 +251,36 @@ func (l *lowering) offers(c *chart, at string, artifact pfmodel.Artifact, offers
 	}
 }
 
-// route adds one HTTPRoute, its hostname literal or owed by the operator, and admits every namespace on its port.
+// gatewayOption reads org.projectfile.bridge.helm.gateway, the {name, namespace} every route attaches to; nil without a name.
+func gatewayOption(pf *projectfile.Document) map[string]string {
+	raw, _ := projectfile.LookupExtension(pf, pfmodel.BridgeExtensionNS)
+	m, _ := raw.(map[string]any)
+	h, _ := m["helm"].(map[string]any)
+	g, _ := h["gateway"].(map[string]any)
+	name, _ := g["name"].(string)
+	namespace, _ := g["namespace"].(string)
+	genlog.Debug("helm: gateway option", "name", name, "namespace", namespace)
+	if name == "" {
+		return nil
+	}
+	ref := map[string]string{"name": name}
+	if namespace != "" {
+		ref["namespace"] = namespace
+	}
+	return ref
+}
+
+// route adds one HTTPRoute, its hostname literal or owed, and admits the gateway namespace, or every one when unknown, on its port.
 func (l *lowering) route(c *chart, o pfmodel.DeployOffer) {
 	v := &c.values
 	r := libRoute{Port: o.Port}
+	from := map[string]any{}
+	if l.gateway != nil {
+		r.ParentRefs = []map[string]string{l.gateway}
+	}
+	if ns := l.gateway["namespace"]; ns != "" {
+		from["matchLabels"] = map[string]string{"kubernetes.io/metadata.name": ns}
+	}
 	if strings.Contains(o.At, "${") {
 		c.hostless = append(c.hostless, o.Name)
 	} else {
@@ -267,7 +294,7 @@ func (l *lowering) route(c *chart, o pfmodel.DeployOffer) {
 		v.NetworkPolicy = &libNetworkPolicy{}
 	}
 	v.NetworkPolicy.Ingress = append(v.NetworkPolicy.Ingress, libIngress{
-		From:  []map[string]any{{"namespaceSelector": map[string]any{}}},
+		From:  []map[string]any{{"namespaceSelector": from}},
 		Ports: []map[string]any{{"port": o.Port}},
 	})
 }

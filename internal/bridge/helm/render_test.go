@@ -21,6 +21,7 @@ import (
 )
 
 const (
+	keyName    = "name"
 	keyShape   = "shape"
 	keyRuns    = "runs"
 	keyOffers  = "offers"
@@ -52,8 +53,8 @@ func doc(units map[string]any, settings map[string]any) *projectfile.Document {
 		pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{
 			"kind": "service", "summary": "App server",
 			"ports": []any{
-				map[string]any{keyPort: 8080, "name": portHTTP, "protocol": "tcp", "speaks": portHTTP},
-				map[string]any{keyPort: 51820, "name": "wg", "protocol": "udp"},
+				map[string]any{keyPort: 8080, keyName: portHTTP, "protocol": "tcp", "speaks": portHTTP},
+				map[string]any{keyPort: 51820, keyName: "wg", "protocol": "udp"},
 			},
 			"settings": settings,
 		}},
@@ -338,4 +339,22 @@ func TestRenderStopGrace(t *testing.T) {
 	assert.NotContains(t, renderFiles(t, pf)[webValues], "terminationGracePeriodSeconds", "no timeout keeps the library default")
 	pf.Extensions[pfmodel.HealthExtensionNS].(map[string]any)["stop-timeout"] = "PT20S"
 	assert.Contains(t, renderFiles(t, pf)[webValues], "  terminationGracePeriodSeconds: 30\n")
+}
+
+func TestRenderGatewayOption(t *testing.T) {
+	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": "app.example.org"}}
+	gateway := map[string]any{keyName: "edge", "namespace": "gateways"}
+	pf := doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil)
+	pf.Extensions[pfmodel.BridgeExtensionNS] = map[string]any{"helm": map[string]any{"gateway": gateway}}
+	files := renderFiles(t, pf)
+	assert.Contains(t, files[webValues], "      parentRefs:\n        - name: edge\n          namespace: gateways\n")
+	assert.Contains(t, files[webValues], "          - namespaceSelector:\n              matchLabels:\n                kubernetes.io/metadata.name: gateways\n", "ingress narrows to the gateway namespace")
+	assert.NotContains(t, files[webSchema], "routes", "a named gateway and a literal hostname leave nothing owed")
+	assert.NotContains(t, files[webCI], "routes")
+	delete(gateway, "namespace")
+	files = renderFiles(t, pf)
+	assert.Contains(t, files[webValues], "      parentRefs:\n        - name: edge\n  networkPolicy:")
+	assert.Contains(t, files[webValues], "          - namespaceSelector: {}\n", "no namespace admits every one")
+	delete(gateway, keyName)
+	assert.Contains(t, renderFiles(t, pf)[webSchema], "parentRefs", "a gateway without a name is no gateway")
 }
