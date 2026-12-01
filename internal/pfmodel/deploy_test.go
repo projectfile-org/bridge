@@ -17,18 +17,21 @@ import (
 const (
 	keyCommand     = "command"
 	keyStopTimeout = "stop-timeout"
+	keyRuns        = "runs"
+	keyShape       = "shape"
+	keyArtifacts   = "artifacts"
 )
 
 func TestGetDeployUnits(t *testing.T) {
-	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.DeployExtensionNS: map[string]any{
+	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.DeployExtensionNS: map[string]any{pfmodel.DeployDefault: map[string]any{
 		"b": map[string]any{
-			"runs": "x", "shape": "singleton", "trust": "internal",
+			keyRuns: "x", keyShape: "singleton", "trust": "internal",
 			"needs": map[string]any{"db": "relational-database", "cache": map[string]any{"is": "unit:a", "fills": map[string]any{"host": "h"}}},
 			"keeps": map[string]any{"k": map[string]any{"at": "/k", "backup": map[string]any{"keep": "P1Y", "elsewhere": false}}},
 		},
-		"a": map[string]any{"runs": "x", "shape": "scalable"},
-	}}}
-	units, err := pfmodel.GetDeployUnits(doc)
+		"a": map[string]any{keyRuns: "x", keyShape: "scalable"},
+	}}}}
+	units, err := pfmodel.GetDeployUnits(doc, pfmodel.DeployDefault)
 	require.NoError(t, err)
 	require.Len(t, units, 2)
 	assert.Equal(t, "a", units[0].Name, "units sort by name")
@@ -39,15 +42,53 @@ func TestGetDeployUnits(t *testing.T) {
 }
 
 func TestGetDeployUnitsAbsent(t *testing.T) {
-	units, err := pfmodel.GetDeployUnits(&projectfile.Document{})
+	units, err := pfmodel.GetDeployUnits(&projectfile.Document{}, pfmodel.DeployDefault)
 	require.NoError(t, err)
 	assert.Nil(t, units)
+}
+
+func TestGetDeployConfigurationsMergeOverDefault(t *testing.T) {
+	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.DeployExtensionNS: map[string]any{
+		pfmodel.DeployDefault: map[string]any{
+			"a": map[string]any{keyRuns: "x", keyShape: "singleton", "size": "small"},
+			"b": map[string]any{keyRuns: "y", keyShape: "once"},
+		},
+		"dev":     map[string]any{"a": map[string]any{"size": "medium"}, "b": nil},
+		"example": nil,
+	}}}
+	names, err := pfmodel.GetDeployConfigurations(doc)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dev", "example"}, names, "default is the base, never a configuration of its own")
+	dev, err := pfmodel.GetDeployUnits(doc, "dev")
+	require.NoError(t, err)
+	require.Len(t, dev, 1, "null deletes a unit")
+	assert.Equal(t, "medium", dev[0].Size)
+	assert.Equal(t, "x", dev[0].Runs, "an overlay keeps every field it does not name")
+	example, err := pfmodel.GetDeployUnits(doc, "example")
+	require.NoError(t, err)
+	assert.Len(t, example, 2, "an empty overlay is default unchanged")
+	base, err := pfmodel.GetDeployUnits(doc, pfmodel.DeployDefault)
+	require.NoError(t, err)
+	assert.Equal(t, "small", base[0].Size, "an overlay never writes through to default")
+}
+
+func TestCombinedOverride(t *testing.T) {
+	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.HealthExtensionNS: map[string]any{
+		"combined":   map[string]any{keyCommand: []any{"healthcheck.d"}},
+		keyArtifacts: map[string]any{"w": map[string]any{"combined": map[string]any{keyCommand: []any{"wg", "show"}}}},
+	}}}
+	own, err := pfmodel.Combined(doc, "w")
+	require.NoError(t, err)
+	assert.Equal(t, pfmodel.HealthCheck{"wg", "show"}, own)
+	shared, err := pfmodel.Combined(doc, "other")
+	require.NoError(t, err)
+	assert.Equal(t, pfmodel.HealthCheck{"healthcheck.d"}, shared)
 }
 
 func TestReadinessOverride(t *testing.T) {
 	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.HealthExtensionNS: map[string]any{
 		"readiness": map[string]any{keyCommand: []any{"readycheck.d"}},
-		"artifacts": map[string]any{
+		keyArtifacts: map[string]any{
 			"own":  map[string]any{"readiness": map[string]any{keyCommand: []any{"probe", "--ready"}}},
 			"live": map[string]any{"liveness": map[string]any{keyCommand: []any{"alive"}}},
 		},
@@ -80,7 +121,7 @@ func TestArtifactSettingsAndSpeaks(t *testing.T) {
 func TestStopGrace(t *testing.T) {
 	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.HealthExtensionNS: map[string]any{
 		keyStopTimeout: "PT20S",
-		"artifacts":    map[string]any{"slow": map[string]any{keyStopTimeout: "PT1H2M3S"}, "bad": map[string]any{keyStopTimeout: "PT"}},
+		keyArtifacts:   map[string]any{"slow": map[string]any{keyStopTimeout: "PT1H2M3S"}, "bad": map[string]any{keyStopTimeout: "PT"}},
 	}}}
 	inherited, err := pfmodel.StopGrace(doc, "app")
 	require.NoError(t, err)

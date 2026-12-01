@@ -58,7 +58,7 @@ func doc(units map[string]any, settings map[string]any) *projectfile.Document {
 			},
 			"settings": settings,
 		}},
-		pfmodel.DeployExtensionNS: units,
+		pfmodel.DeployExtensionNS: map[string]any{pfmodel.DeployDefault: units},
 		pfmodel.HealthExtensionNS: map[string]any{
 			"readiness": map[string]any{keyCommand: []any{"readycheck.d"}},
 			"liveness":  map[string]any{keyCommand: []any{"livecheck.d"}},
@@ -141,7 +141,7 @@ func TestRenderSizeEdges(t *testing.T) {
 	huge := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keySize: "2xlarge"})}, nil))[webValues]
 	assert.Contains(t, huge, "sizeLimit: 4Gi\n")
 	assert.Contains(t, huge, "sizeLimit: 2Gi\n")
-	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keySize: "3xlarge"})}, nil), `org.projectfile.deploy.web.size: helm knows no size class "3xlarge"`)
+	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keySize: "3xlarge"})}, nil), `org.projectfile.deploy.default.web.size: helm knows no size class "3xlarge"`)
 }
 
 func TestMebibytesEdges(t *testing.T) {
@@ -175,7 +175,7 @@ func TestRenderShapes(t *testing.T) {
 		assert.Contains(t, values, "  shape: "+shape+"\n")
 	}
 	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyShape: "scheduled", "every": "P1D"})}, nil),
-		`org.projectfile.deploy.web.shape: helm cannot run a "scheduled" unit yet`)
+		`org.projectfile.deploy.default.web.shape: helm cannot run a "scheduled" unit yet`)
 }
 
 func TestRenderOffersToUnitsAndOperators(t *testing.T) {
@@ -209,10 +209,10 @@ func TestRenderPublicNameLiteral(t *testing.T) {
 
 func TestRenderRefusedOffers(t *testing.T) {
 	cases := map[string]map[string]any{
-		"org.projectfile.deploy.web.offers.o.at: helm cannot restrict a public name to operators": {keyPort: portHTTP, "to": "operators", "at": domainExpr},
-		"org.projectfile.deploy.web.offers.o.to: helm cannot publish a port to everyone":          {keyPort: portHTTP, "to": audienceAll},
-		`org.projectfile.deploy.web.offers.o.to: helm cannot offer to "peers" yet`:                {keyPort: "wg", "to": "peers"},
-		`org.projectfile.deploy.web.offers.o.port: helm finds no port "ssh"`:                      {keyPort: "ssh", "to": "units"},
+		"org.projectfile.deploy.default.web.offers.o.at: helm cannot restrict a public name to operators": {keyPort: portHTTP, "to": "operators", "at": domainExpr},
+		"org.projectfile.deploy.default.web.offers.o.to: helm cannot publish a port to everyone":          {keyPort: portHTTP, "to": audienceAll},
+		`org.projectfile.deploy.default.web.offers.o.to: helm cannot offer to "peers" yet`:                {keyPort: "wg", "to": "peers"},
+		`org.projectfile.deploy.default.web.offers.o.port: helm finds no port "ssh"`:                      {keyPort: "ssh", "to": "units"},
 	}
 	for want, offer := range cases {
 		renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: map[string]any{"o": offer}})}, nil), want)
@@ -227,7 +227,7 @@ func TestRenderUnitNeeds(t *testing.T) {
 	}
 	_, err := render(doc(units, settings))
 	require.Error(t, err, "db leaves its host setting to the operator")
-	assert.Contains(t, err.Error(), `org.projectfile.deploy.db: helm cannot take the operator's value for setting "host"`)
+	assert.Contains(t, err.Error(), `org.projectfile.deploy.default.db: helm cannot take the operator's value for setting "host"`)
 	delete(units, "db")
 	values := renderFiles(t, doc(units, settings))[webValues]
 	assert.Contains(t, values, "  env:\n    - name: APP_DB_HOST\n      value: db\n")
@@ -247,7 +247,7 @@ func TestRenderChartName(t *testing.T) {
 
 func TestRenderRefusesKnownValueIntoSecret(t *testing.T) {
 	needs := map[string]any{"store": map[string]any{"is": "unit:db", "fills": map[string]any{keyHost: "password"}}}
-	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: needs})}, nil), "org.projectfile.deploy.web.needs: helm cannot write the known value")
+	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: needs})}, nil), "org.projectfile.deploy.default.web.needs: helm cannot write the known value")
 }
 
 func TestRenderTrust(t *testing.T) {
@@ -255,12 +255,12 @@ func TestRenderTrust(t *testing.T) {
 	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": trust})}, nil))[webValues]
 	assert.Contains(t, values, "  capabilities:\n    - NET_ADMIN\n")
 	bad := map[string]any{"is": "exposed", "requires": []any{"tun-device"}}
-	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": bad})}, nil), `org.projectfile.deploy.web.trust.requires: helm cannot grant "tun-device"`)
+	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": bad})}, nil), `org.projectfile.deploy.default.web.trust.requires: helm cannot grant "tun-device"`)
 }
 
 func TestRenderRefusesBackupNorm(t *testing.T) {
 	keeps := map[string]any{"logs": map[string]any{"at": "/app/logs", "backup": map[string]any{"keep": "P30D"}}}
-	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"keeps": keeps})}, nil), "org.projectfile.deploy.web.keeps.logs: helm cannot lower an explicit backup norm yet")
+	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"keeps": keeps})}, nil), "org.projectfile.deploy.default.web.keeps.logs: helm cannot lower an explicit backup norm yet")
 }
 
 func TestRenderNeedsVersionAndImage(t *testing.T) {
@@ -272,7 +272,7 @@ func TestRenderNeedsVersionAndImage(t *testing.T) {
 	delete(pf.Extensions, pfmodel.ImageExtensionNS)
 	renderErr(t, pf, "helm needs an image")
 	pf = doc(map[string]any{unitWeb: unit(map[string]any{keyRuns: "ghost"})}, nil)
-	renderErr(t, pf, `org.projectfile.deploy.web.runs: helm finds no artifact "ghost"`)
+	renderErr(t, pf, `org.projectfile.deploy.default.web.runs: helm finds no artifact "ghost"`)
 }
 
 func TestRenderChartMeta(t *testing.T) {

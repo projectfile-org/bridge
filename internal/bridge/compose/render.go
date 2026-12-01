@@ -67,6 +67,7 @@ type volume struct {
 // lowering carries what every unit reads while it lowers.
 type lowering struct {
 	pf        *projectfile.Document
+	at        string
 	image     string
 	route     string
 	network   string
@@ -78,18 +79,41 @@ type lowering struct {
 	errs      []error
 }
 
-// render returns the compose file body, nil when the project declares no deploy unit.
-func render(pf *projectfile.Document) ([]byte, error) {
-	units, err := pfmodel.GetDeployUnits(pf)
+// renderAll returns one compose file per configuration but default, nil when the project declares none.
+func renderAll(pf *projectfile.Document) (map[string][]byte, error) {
+	names, err := pfmodel.GetDeployConfigurations(pf)
+	if err != nil || len(names) == 0 {
+		genlog.Debug("compose: no deploy configuration", "configurations", len(names), "err", err)
+		return nil, err
+	}
+	files := map[string][]byte{}
+	var errs []error
+	for _, name := range names {
+		body, err := render(pf, name)
+		genlog.Debug("compose: configuration rendered", "configuration", name, "bytes", len(body), "err", err)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if body != nil {
+			files[fileFor(name)] = body
+		}
+	}
+	return files, errors.Join(errs...)
+}
+
+// render returns the compose file body of one configuration, nil when it holds no unit.
+func render(pf *projectfile.Document, configuration string) ([]byte, error) {
+	units, err := pfmodel.GetDeployUnits(pf, configuration)
 	if err != nil || len(units) == 0 {
-		genlog.Debug("compose: no deploy unit", "units", len(units), "err", err)
+		genlog.Debug("compose: no deploy unit", "configuration", configuration, "units", len(units), "err", err)
 		return nil, err
 	}
 	artifacts, err := pfmodel.GetArtifacts(pf)
 	if err != nil {
 		return nil, err
 	}
-	l := &lowering{pf: pf, route: routeOption(pf), network: composeOption(pf, "network"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]bool{}}
+	l := &lowering{pf: pf, at: labelPrefix + configuration + ".", route: routeOption(pf), network: composeOption(pf, "network"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]bool{}}
 	for _, a := range artifacts {
 		l.artifacts[a.Key] = a
 	}
@@ -110,7 +134,7 @@ func render(pf *projectfile.Document) ([]byte, error) {
 	if l.joined {
 		external = l.network
 	}
-	return write(pf, services, l.volumes, l.secrets, external), nil
+	return write(pf, fileFor(configuration), services, l.volumes, l.secrets, external), nil
 }
 
 // composeOption reads one string at org.projectfile.bridge.compose.<key>, empty when absent.
@@ -139,7 +163,7 @@ func (l *lowering) fail(format string, args ...any) {
 
 // unit lowers one deploy unit into one compose service.
 func (l *lowering) unit(u pfmodel.DeployUnit) service {
-	at := labelPrefix + u.Name
+	at := l.at + u.Name
 	s := service{name: u.Name, image: l.image, restart: "unless-stopped"}
 	genlog.Debug("compose: lowering unit", "unit", u.Name, "runs", u.Runs, "shape", u.Shape, "size", u.Size)
 	switch u.Shape {
@@ -173,13 +197,13 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	return s
 }
 
-// health lowers the artifact's readiness check to a compose healthcheck and its stop-timeout to a stop grace period.
+// health lowers the artifact's combined check to a compose healthcheck and its stop-timeout to a stop grace period.
 func (l *lowering) health(s *service, artifact string) {
-	check, err := pfmodel.Readiness(l.pf, artifact)
+	check, err := pfmodel.Combined(l.pf, artifact)
 	if err != nil {
-		l.fail("%s: compose cannot read readiness: %v", pfmodel.HealthExtensionNS, err)
+		l.fail("%s: compose cannot read the combined check: %v", pfmodel.HealthExtensionNS, err)
 	}
-	genlog.Debug("compose: readiness", "artifact", artifact, "command", check)
+	genlog.Debug("compose: combined check", "artifact", artifact, "command", check)
 	if len(check) > 0 {
 		s.health = append([]string{"CMD"}, check...)
 	}
@@ -336,7 +360,7 @@ func (l *lowering) condition(target string) string {
 	if u.Shape == shapeOnce {
 		return "service_completed_successfully"
 	}
-	if check, _ := pfmodel.Readiness(l.pf, u.Runs); len(check) > 0 {
+	if check, _ := pfmodel.Combined(l.pf, u.Runs); len(check) > 0 {
 		return "service_healthy"
 	}
 	return "service_started"
@@ -351,7 +375,7 @@ func mebibytes(n int) string {
 }
 
 // write emits the compose file: doc start, REUSE header, banner, services, volumes, secrets.
-func write(pf *projectfile.Document, services []service, volumes []volume, secrets map[string]bool, external string) []byte {
+func write(pf *projectfile.Document, filename string, services []service, volumes []volume, secrets map[string]bool, external string) []byte {
 	var b strings.Builder
 	b.WriteString(core.YAMLDocStart)
 	b.WriteString(core.REUSEHeader(pf, core.StyleHash))

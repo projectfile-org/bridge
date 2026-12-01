@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"time"
 
+	"kiota.ch/projectfile/core/v2/pkg/genlog"
+	"kiota.ch/projectfile/core/v2/pkg/mergepatch"
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
 )
 
@@ -60,15 +62,39 @@ type DeployTrust struct {
 // HealthCheck is one exec-form check command; nil when the signal is absent.
 type HealthCheck []string
 
-// GetDeployUnits parses org.projectfile.deploy into units sorted by name; nil when absent.
-func GetDeployUnits(doc *projectfile.Document) ([]DeployUnit, error) {
+// DeployDefault names the base configuration every other one overlays.
+const DeployDefault = "default"
+
+// GetDeployConfigurations returns the name of every configuration but default, sorted; nil when absent.
+func GetDeployConfigurations(doc *projectfile.Document) ([]string, error) {
 	m, present, err := lookupNS(doc, DeployExtensionNS)
 	if err != nil || !present {
 		return nil, err
 	}
-	out := make([]DeployUnit, 0, len(m))
+	var out []string
 	for _, name := range sortedMapKeys(m) {
-		um, ok := m[name].(map[string]any)
+		if name != DeployDefault {
+			out = append(out, name)
+		}
+	}
+	genlog.Debug("deploy configurations", "count", len(out), "names", out)
+	return out, nil
+}
+
+// GetDeployUnits parses one configuration of org.projectfile.deploy, merged over default per RFC 7386, into units sorted by name.
+func GetDeployUnits(doc *projectfile.Document, configuration string) ([]DeployUnit, error) {
+	m, present, err := lookupNS(doc, DeployExtensionNS)
+	if err != nil || !present {
+		return nil, err
+	}
+	units, _ := m[DeployDefault].(map[string]any)
+	if overlay := m[configuration]; configuration != DeployDefault && overlay != nil {
+		units, _ = mergepatch.Apply(units, overlay).(map[string]any)
+	}
+	genlog.Debug("deploy units", "configuration", configuration, "units", len(units))
+	out := make([]DeployUnit, 0, len(units))
+	for _, name := range sortedMapKeys(units) {
+		um, ok := units[name].(map[string]any)
 		if !ok {
 			continue
 		}
@@ -86,6 +112,11 @@ func GetDeployUnits(doc *projectfile.Document) ([]DeployUnit, error) {
 		})
 	}
 	return out, nil
+}
+
+// Combined returns the single-signal check for an artifact: its override, else the project-level one.
+func Combined(doc *projectfile.Document, artifact string) (HealthCheck, error) {
+	return signal(doc, artifact, "combined")
 }
 
 // Readiness returns the readiness check for an artifact: its override, else the project-level one.

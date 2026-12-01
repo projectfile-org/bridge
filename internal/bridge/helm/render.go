@@ -52,7 +52,7 @@ type lowering struct {
 
 // render returns every file of every unit chart, nil when the project declares no deploy unit.
 func render(pf *projectfile.Document) (map[string][]byte, error) {
-	units, err := pfmodel.GetDeployUnits(pf)
+	units, err := pfmodel.GetDeployUnits(pf, pfmodel.DeployDefault)
 	if err != nil || len(units) == 0 {
 		genlog.Debug("helm: no deploy unit", "units", len(units), "err", err)
 		return nil, err
@@ -135,7 +135,7 @@ func (l *lowering) fail(format string, args ...any) {
 
 // unit lowers one deploy unit into the library values of one chart.
 func (l *lowering) unit(u pfmodel.DeployUnit) chart {
-	at := deployNS + "." + u.Name
+	at := deployNS + "." + pfmodel.DeployDefault + "." + u.Name
 	c := chart{unit: u.Name, artifact: u.Runs}
 	v := &c.values
 	v.Component, v.Shape, v.Size = u.Name, u.Shape, u.Size
