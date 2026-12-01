@@ -35,6 +35,12 @@ const (
 	domainExpr = "${domain}"
 	testConfig = "example"
 	unitWorker = "worker"
+	keyName    = "name"
+	keySize    = "size"
+	offerAdmin = "admin"
+	netEdge    = "edge"
+	keyPublic  = "public"
+	keyNetwork = "network"
 )
 
 // doc builds a document with one `app` artifact (an http port, a udp port, two settings), the given units and extras.
@@ -45,8 +51,8 @@ func doc(units map[string]any, extra map[string]any) *projectfile.Document {
 		pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{
 			"kind": "service",
 			"ports": []any{
-				map[string]any{keyPort: 8080, "name": portHTTP, "protocol": "tcp", "speaks": portHTTP},
-				map[string]any{keyPort: 51820, "name": "wg", "protocol": "udp"},
+				map[string]any{keyPort: 8080, keyName: portHTTP, "protocol": "tcp", "speaks": portHTTP},
+				map[string]any{keyPort: 51820, keyName: "wg", "protocol": "udp"},
 			},
 			"settings": map[string]any{
 				"password": map[string]any{"env": "APP_DB_PASSWORD", "secret": true},
@@ -97,10 +103,10 @@ func TestRenderHardenedDefaults(t *testing.T) {
 }
 
 func TestRenderSizeEdges(t *testing.T) {
-	nano := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{"size": "nano"})}, nil))
+	nano := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keySize: "nano"})}, nil))
 	assert.Contains(t, nano, "cpus: \"0.25\"\n          memory: 128m")
 	assert.Contains(t, nano, "- /tmp:size=32m\n      - /run/b19:size=16m")
-	huge := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{"size": "2xlarge"})}, nil))
+	huge := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keySize: "2xlarge"})}, nil))
 	assert.Contains(t, huge, "cpus: \"8.0\"\n          memory: 16g")
 }
 
@@ -123,10 +129,10 @@ func TestRenderShapes(t *testing.T) {
 
 func TestRenderOffersByAudience(t *testing.T) {
 	offers := map[string]any{
-		offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": "${public-domain}"},
-		"admin":   map[string]any{keyPort: portHTTP, "to": "operators"},
-		"tunnel":  map[string]any{keyPort: "wg", "to": "peers"},
-		"private": map[string]any{keyPort: portHTTP, "to": "units"},
+		offerSite:  map[string]any{keyPort: portHTTP, "to": audienceAll, "at": "${public-domain}"},
+		offerAdmin: map[string]any{keyPort: portHTTP, "to": "operators"},
+		"tunnel":   map[string]any{keyPort: "wg", "to": "peers"},
+		"private":  map[string]any{keyPort: portHTTP, "to": "units"},
 	}
 	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil))
 	assert.Contains(t, body, `- "127.0.0.1:8080:8080"`)
@@ -138,14 +144,14 @@ func TestRenderOffersByAudience(t *testing.T) {
 
 func TestRenderPublicRoutePortOption(t *testing.T) {
 	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": domainExpr}}
-	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{"public": "port"}}}
+	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{keyPublic: routePort}}}
 	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, option))
 	assert.Contains(t, body, `- "8080:8080"`)
 	assert.NotContains(t, body, "traefik.")
 }
 
 func TestRenderRefusesOperatorPublicName(t *testing.T) {
-	offers := map[string]any{"admin": map[string]any{keyPort: portHTTP, "to": "operators", "at": domainExpr}}
+	offers := map[string]any{offerAdmin: map[string]any{keyPort: portHTTP, "to": "operators", "at": domainExpr}}
 	_, err := render(doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil), testConfig)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "org.projectfile.deploy.example.web.offers.admin.at: compose cannot restrict")
@@ -242,12 +248,12 @@ func TestRenderTraefikNetworkOption(t *testing.T) {
 	units := map[string]any{unitWeb: unit(map[string]any{keyOffers: offers}), unitWorker: unit(nil)}
 	plain := renderString(t, doc(units, nil))
 	assert.NotContains(t, plain, "networks:", "no option leaves the default network alone")
-	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{"network": "edge"}}}
+	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{keyNetwork: netEdge}}}
 	body := renderString(t, doc(units, option))
 	assert.Equal(t, 1, strings.Count(body, "    networks:\n      - default\n      - edge\n"), "only the routed unit joins, once for two routes")
 	assert.Equal(t, 1, strings.Count(body, "traefik.docker.network"))
 	assert.Contains(t, body, "networks:\n  default: {}\n  edge:\n    external: true\n")
-	ported := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{"network": "edge", "public": "port"}}}
+	ported := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{keyNetwork: netEdge, keyPublic: routePort}}}
 	assert.NotContains(t, renderString(t, doc(units, ported)), "networks:", "a published port routes no Traefik network")
 }
 
@@ -287,4 +293,62 @@ func TestBridgeRetiresOnlyGeneratedFiles(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out.Files, ".compose/example.yaml")
 	assert.Equal(t, map[string][]byte{".compose/old.yaml": nil}, out.Remove)
+}
+
+// devOptions is the shape the m6e/b19 trait declares for its dev configuration.
+func devOptions() map[string]any {
+	return map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{
+		keyNetwork: netEdge,
+		"dev": map[string]any{
+			"project":         "${M6E_COMPOSE_PROJECT_NAME}",
+			"image":           "${M6E_IMAGE_FULLNAME}",
+			"container-name":  "${M6E_CONTAINER_INSTANCE}",
+			"default-network": map[string]any{keyName: "${M6E_NETWORK}", "external": true},
+			"environment":     []any{"LANG", "B19_VERBOSITY=debug"},
+			"labels":          map[string]any{"com.docker.compose.watch": true},
+			"volumes":         []any{"/etc/localtime:/etc/localtime:ro"},
+			"publish":         false,
+			keySize:           "xlarge",
+		},
+	}}}
+}
+
+func TestRenderOptionsOnlyConfigurationRendersDefault(t *testing.T) {
+	files, err := renderAll(doc(map[string]any{unitWeb: unit(nil)}, devOptions()))
+	require.NoError(t, err)
+	assert.Contains(t, files, ".compose/dev.yaml", "a configuration named only in the options renders as default")
+	assert.Contains(t, files, ".compose/example.yaml")
+	assert.NotContains(t, files, ".compose/network.yaml", "a scalar option is never a configuration")
+}
+
+func TestRenderConfigurationOptions(t *testing.T) {
+	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": domainExpr}, offerAdmin: map[string]any{keyPort: portHTTP, "to": audienceOps}}
+	units := map[string]any{unitWeb: unit(map[string]any{keyOffers: offers}), unitWorker: unit(nil)}
+	body, err := render(doc(units, devOptions()), "dev")
+	require.NoError(t, err)
+	got := string(body)
+	assert.Contains(t, got, "\nname: ${M6E_COMPOSE_PROJECT_NAME}\nservices:\n")
+	assert.Contains(t, got, "  web:\n    image: ${M6E_IMAGE_FULLNAME}\n    container_name: ${M6E_CONTAINER_INSTANCE}\n")
+	assert.Contains(t, got, "    container_name: ${M6E_CONTAINER_INSTANCE}-worker\n", "a second unit gets a suffixed name")
+	assert.Contains(t, got, "      LANG:\n      B19_VERBOSITY: \"debug\"\n")
+	assert.Contains(t, got, "      com.docker.compose.watch: \"true\"\n")
+	assert.Contains(t, got, "      - /etc/localtime:/etc/localtime:ro\n")
+	assert.Contains(t, got, "networks:\n  default:\n    name: ${M6E_NETWORK}\n    external: true\n")
+	assert.NotContains(t, got, "ports:", "publish false publishes no port")
+	assert.Equal(t, 2, strings.Count(got, "cpus: \"4.0\"\n          memory: 8g"), "the size option sizes every unit")
+	assert.NotContains(t, got, "traefik.", "publish false routes nothing")
+	plain := renderString(t, doc(units, devOptions()))
+	assert.NotContains(t, plain, "container_name", "another configuration's options stay its own")
+	assert.Contains(t, plain, "traefik.docker.network: \"edge\"", "a shared scalar option still reaches every configuration")
+}
+
+func TestRenderOwnOptionBeatsShared(t *testing.T) {
+	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": domainExpr}}
+	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{
+		keyPublic: routePort, testConfig: map[string]any{keyPublic: "traefik", "default-network": map[string]any{keyName: "ci-net"}},
+	}}}
+	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, option))
+	assert.Contains(t, body, "traefik.enable")
+	assert.Contains(t, body, "networks:\n  default:\n    name: ci-net\n", "a renamed default is created, not external")
+	assert.NotContains(t, body, "external: true")
 }

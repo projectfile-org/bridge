@@ -23,6 +23,7 @@ const (
 	// routeTraefik lowers a public named offer to Traefik router labels, routePort to a published port.
 	routeTraefik = "traefik"
 	routePort    = "port"
+	routeNone    = "none"
 	// secretsDir is where m6e secrets-provision writes `a.b.c` as `a/b/c`, seen from `.compose/`.
 	secretsDir   = "../.secrets/"
 	unitPrefix   = "unit:"
@@ -48,6 +49,7 @@ type pair struct{ key, value string }
 
 type service struct {
 	name, image, restart string
+	containerName        string
 	cpus, memory         string
 	tmpfs, health        []string
 	stopGrace            string
@@ -71,6 +73,7 @@ type lowering struct {
 	image     string
 	route     string
 	network   string
+	size      string
 	joined    bool
 	units     map[string]pfmodel.DeployUnit
 	artifacts map[string]pfmodel.Artifact
@@ -82,9 +85,12 @@ type lowering struct {
 // renderAll returns one compose file per configuration but default, nil when the project declares none.
 func renderAll(pf *projectfile.Document) (map[string][]byte, error) {
 	names, err := pfmodel.GetDeployConfigurations(pf)
-	if err != nil || len(names) == 0 {
-		genlog.Debug("compose: no deploy configuration", "configurations", len(names), "err", err)
+	if err != nil {
 		return nil, err
+	}
+	if names = mergeNames(names, optionConfigurations(pf)); len(names) == 0 {
+		genlog.Debug("compose: no deploy configuration", "configurations", len(names))
+		return nil, nil
 	}
 	files := map[string][]byte{}
 	var errs []error
@@ -113,44 +119,41 @@ func render(pf *projectfile.Document, configuration string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &lowering{pf: pf, at: labelPrefix + configuration + ".", route: routeOption(pf), network: composeOption(pf, "network"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]bool{}}
+	opts := optionsFor(pf, configuration)
+	l := &lowering{pf: pf, at: labelPrefix + configuration + ".", route: routeOption(opts), network: opts.str("network"), size: opts.str("size"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]bool{}}
 	for _, a := range artifacts {
 		l.artifacts[a.Key] = a
 	}
 	for _, u := range units {
 		l.units[u.Name] = u
 	}
-	if l.image = deployunit.PrimaryRef(pf); l.image == "" {
+	if l.image = opts.str("image"); l.image == "" {
+		l.image = deployunit.PrimaryRef(pf)
+	}
+	if l.image == "" {
 		return nil, fmt.Errorf("%s: compose needs an image, and org.projectfile.sinks composes no primary ref", deployNS)
 	}
 	services := make([]service, 0, len(units))
-	for _, u := range units {
-		services = append(services, l.unit(u))
+	for i, u := range units {
+		services = append(services, opts.apply(l.unit(u), i))
 	}
 	if len(l.errs) > 0 {
 		return nil, errors.Join(l.errs...)
 	}
-	external := ""
+	n := networks{defaultName: opts.sub("default-network").str("name"), defaultExternal: opts.sub("default-network").flag("external", false)}
 	if l.joined {
-		external = l.network
+		n.external = l.network
 	}
-	return write(pf, fileFor(configuration), services, l.volumes, l.secrets, external), nil
+	return write(pf, fileFor(configuration), opts.str("project"), services, l.volumes, l.secrets, n), nil
 }
 
-// composeOption reads one string at org.projectfile.bridge.compose.<key>, empty when absent.
-func composeOption(pf *projectfile.Document, key string) string {
-	raw, _ := projectfile.LookupExtension(pf, pfmodel.BridgeExtensionNS)
-	m, _ := raw.(map[string]any)
-	c, _ := m["compose"].(map[string]any)
-	v, _ := c[key].(string)
-	genlog.Debug("compose: option", "key", key, "value", v)
-	return v
-}
-
-// routeOption reads org.projectfile.bridge.compose.public; Traefik labels unless it says `port`.
-func routeOption(pf *projectfile.Document) string {
+// routeOption reads the `public` option: Traefik labels unless it says `port`, nothing when `publish` is false.
+func routeOption(opts options) string {
 	route := routeTraefik
-	if composeOption(pf, "public") == routePort {
+	switch {
+	case !opts.flag("publish", true):
+		route = routeNone
+	case opts.str("public") == routePort:
 		route = routePort
 	}
 	genlog.Debug("compose: public offer route", "route", route)
@@ -179,6 +182,9 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 		return s
 	}
 	size := u.Size
+	if l.size != "" {
+		size = l.size
+	}
 	if size == "" {
 		size = deployunit.DefaultSize
 	}
@@ -272,6 +278,7 @@ func (l *lowering) offers(s *service, at string, artifact pfmodel.Artifact, offe
 		case o.To == audienceUnit:
 		case o.To == audienceOps && o.At != "":
 			l.fail("%s.at: compose cannot restrict a public name to operators", field)
+		case l.route == routeNone && slices.Contains([]string{audienceOps, audienceAll, audiencePeer}, o.To):
 		case o.To == audienceOps:
 			s.ports = append(s.ports, "127.0.0.1:"+published)
 		case o.To == audienceAll && o.At != "" && l.route == routeTraefik:
@@ -374,12 +381,23 @@ func mebibytes(n int) string {
 	return fmt.Sprintf("%dm", n)
 }
 
-// write emits the compose file: doc start, REUSE header, banner, services, volumes, secrets.
-func write(pf *projectfile.Document, filename string, services []service, volumes []volume, secrets map[string]bool, external string) []byte {
+// networks is the top-level networks block: a renamed or external default, and the joined Traefik network.
+type networks struct {
+	defaultName     string
+	defaultExternal bool
+	external        string
+}
+
+// write emits the compose file: doc start, REUSE header, banner, project name, services, volumes, secrets, networks.
+func write(pf *projectfile.Document, filename, project string, services []service, volumes []volume, secrets map[string]bool, n networks) []byte {
 	var b strings.Builder
 	b.WriteString(core.YAMLDocStart)
 	b.WriteString(core.REUSEHeader(pf, core.StyleHash))
-	fmt.Fprintf(&b, "# %s — generated by `pf-bridge compose` from %s\n%s\n\nservices:\n", filename, deployNS, core.Marker)
+	fmt.Fprintf(&b, "# %s — generated by `pf-bridge compose` from %s\n%s\n\n", filename, deployNS, core.Marker)
+	if project != "" {
+		fmt.Fprintf(&b, "name: %s\n", project)
+	}
+	b.WriteString("services:\n")
 	for _, s := range services {
 		writeService(&b, s)
 	}
@@ -396,14 +414,35 @@ func write(pf *projectfile.Document, filename string, services []service, volume
 			fmt.Fprintf(&b, "  %s:\n    file: %s%s\n", name, secretsDir, strings.ReplaceAll(name, ".", "/"))
 		}
 	}
-	if external != "" {
-		fmt.Fprintf(&b, "networks:\n  default: {}\n  %s:\n    external: true\n", external)
-	}
+	writeNetworks(&b, n)
 	return []byte(b.String())
 }
 
+// writeNetworks emits the networks block only when the default is renamed or a Traefik network is joined.
+func writeNetworks(b *strings.Builder, n networks) {
+	if n.defaultName == "" && n.external == "" {
+		return
+	}
+	b.WriteString("networks:\n  default:")
+	switch {
+	case n.defaultName == "":
+		b.WriteString(" {}\n")
+	case n.defaultExternal:
+		fmt.Fprintf(b, "\n    name: %s\n    external: true\n", n.defaultName)
+	default:
+		fmt.Fprintf(b, "\n    name: %s\n", n.defaultName)
+	}
+	if n.external != "" {
+		fmt.Fprintf(b, "  %s:\n    external: true\n", n.external)
+	}
+}
+
 func writeService(b *strings.Builder, s service) {
-	fmt.Fprintf(b, "  %s:\n    image: %s\n    restart: %q\n    read_only: true\n", s.name, s.image, s.restart)
+	fmt.Fprintf(b, "  %s:\n    image: %s\n", s.name, s.image)
+	if s.containerName != "" {
+		fmt.Fprintf(b, "    container_name: %s\n", s.containerName)
+	}
+	fmt.Fprintf(b, "    restart: %q\n    read_only: true\n", s.restart)
 	b.WriteString("    cap_drop: [ALL]\n    security_opt: [no-new-privileges:true]\n")
 	writeList(b, "cap_add", s.capAdd)
 	writeList(b, "devices", s.devices)
