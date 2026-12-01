@@ -52,6 +52,7 @@ type service struct {
 	containerName        string
 	cpus, memory         string
 	tmpfs, health        []string
+	command              []string
 	stopGrace            string
 	capAdd, devices      []string
 	environment          []pair
@@ -443,6 +444,7 @@ func writeService(b *strings.Builder, s service) {
 		fmt.Fprintf(b, "    container_name: %s\n", s.containerName)
 	}
 	fmt.Fprintf(b, "    restart: %q\n    read_only: true\n", s.restart)
+	writeList(b, "command", quoted(s.command))
 	b.WriteString("    cap_drop: [ALL]\n    security_opt: [no-new-privileges:true]\n")
 	writeList(b, "cap_add", s.capAdd)
 	writeList(b, "devices", s.devices)

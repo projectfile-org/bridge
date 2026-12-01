@@ -88,6 +88,9 @@ func GetDeployUnits(doc *projectfile.Document, configuration string) ([]DeployUn
 		return nil, err
 	}
 	units, _ := m[DeployDefault].(map[string]any)
+	if len(units) == 0 {
+		units = implicitUnit(doc)
+	}
 	if overlay := m[configuration]; configuration != DeployDefault && overlay != nil {
 		units, _ = mergepatch.Apply(units, overlay).(map[string]any)
 	}
@@ -112,6 +115,22 @@ func GetDeployUnits(doc *projectfile.Document, configuration string) ([]DeployUn
 		})
 	}
 	return out, nil
+}
+
+// implicitUnit is the default of a deploy block that declares no unit: one singleton named after the project, running its only image artifact.
+func implicitUnit(doc *projectfile.Document) map[string]any {
+	artifacts, _ := GetArtifacts(doc)
+	var images []string
+	for _, a := range artifacts {
+		if a.Kind == "image" {
+			images = append(images, a.Key)
+		}
+	}
+	genlog.Debug("deploy implicit unit", "project", doc.Identity.Name, "images", images)
+	if len(images) != 1 || doc.Identity.Name == "" {
+		return nil
+	}
+	return map[string]any{doc.Identity.Name: map[string]any{"runs": images[0], "shape": "singleton"}}
 }
 
 // Combined returns the single-signal check for an artifact: its override, else the project-level one.

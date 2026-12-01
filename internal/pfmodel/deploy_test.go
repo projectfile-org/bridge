@@ -20,12 +20,18 @@ const (
 	keyRuns        = "runs"
 	keyShape       = "shape"
 	keyArtifacts   = "artifacts"
+	implicitName   = "bun"
+	implicitKey    = "image"
+	implicitConfig = "dev"
+	keyKind        = "kind"
+	keySize        = "size"
+	shapeSingleton = "singleton"
 )
 
 func TestGetDeployUnits(t *testing.T) {
 	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.DeployExtensionNS: map[string]any{pfmodel.DeployDefault: map[string]any{
 		"b": map[string]any{
-			keyRuns: "x", keyShape: "singleton", "trust": "internal",
+			keyRuns: "x", keyShape: shapeSingleton, "trust": "internal",
 			"needs": map[string]any{"db": "relational-database", "cache": map[string]any{"is": "unit:a", "fills": map[string]any{"host": "h"}}},
 			"keeps": map[string]any{"k": map[string]any{"at": "/k", "backup": map[string]any{"keep": "P1Y", "elsewhere": false}}},
 		},
@@ -47,13 +53,33 @@ func TestGetDeployUnitsAbsent(t *testing.T) {
 	assert.Nil(t, units)
 }
 
+func TestGetDeployUnitsImplicit(t *testing.T) {
+	image := map[string]any{keyKind: implicitKey}
+	doc := func(artifacts map[string]any) *projectfile.Document {
+		return &projectfile.Document{
+			Identity:   projectfile.Identity{Name: implicitName},
+			Extensions: map[string]any{pfmodel.DeployExtensionNS: map[string]any{implicitConfig: map[string]any{implicitName: map[string]any{keySize: "xlarge"}}}, pfmodel.ArtifactsExtensionNS: artifacts},
+		}
+	}
+	units, err := pfmodel.GetDeployUnits(doc(map[string]any{implicitKey: image, "cli": map[string]any{keyKind: "binary"}}), implicitConfig)
+	require.NoError(t, err)
+	require.Len(t, units, 1, "a deploy block with no unit runs its only image")
+	want := pfmodel.DeployUnit{Name: implicitName, Runs: implicitKey, Shape: shapeSingleton, Size: "xlarge", Trust: pfmodel.DeployTrust{Is: "exposed"}}
+	assert.Equal(t, want, units[0], "an overlay patches the implicit unit by the project name")
+	for name, artifacts := range map[string]map[string]any{"no image": {}, "two images": {"a": image, "b": image}} {
+		units, err := pfmodel.GetDeployUnits(doc(artifacts), pfmodel.DeployDefault)
+		require.NoError(t, err)
+		assert.Empty(t, units, name)
+	}
+}
+
 func TestGetDeployConfigurationsMergeOverDefault(t *testing.T) {
 	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.DeployExtensionNS: map[string]any{
 		pfmodel.DeployDefault: map[string]any{
-			"a": map[string]any{keyRuns: "x", keyShape: "singleton", "size": "small"},
+			"a": map[string]any{keyRuns: "x", keyShape: shapeSingleton, keySize: "small"},
 			"b": map[string]any{keyRuns: "y", keyShape: "once"},
 		},
-		"dev":     map[string]any{"a": map[string]any{"size": "medium"}, "b": nil},
+		"dev":     map[string]any{"a": map[string]any{keySize: "medium"}, "b": nil},
 		"example": nil,
 	}}}
 	names, err := pfmodel.GetDeployConfigurations(doc)
@@ -108,7 +134,7 @@ func TestReadinessOverride(t *testing.T) {
 
 func TestArtifactSettingsAndSpeaks(t *testing.T) {
 	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.ArtifactsExtensionNS: map[string]any{"s": map[string]any{
-		"kind":     "service",
+		keyKind:    "service",
 		"ports":    []any{map[string]any{"port": 6379, "speaks": "resp"}},
 		"settings": map[string]any{"password": map[string]any{"env": "P", "secret": true}, "user": map[string]any{"env": "N"}},
 	}}}}

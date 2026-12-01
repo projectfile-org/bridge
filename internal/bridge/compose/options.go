@@ -107,7 +107,7 @@ func (o options) pairs(key string) []pair {
 	return out
 }
 
-// apply adds the configuration's container name, environment, labels and volumes to the i-th service.
+// apply adds the configuration's container name, environment, labels, command and volumes to the i-th service.
 func (o options) apply(s service, i int) service {
 	if name := o.str("container-name"); name != "" {
 		s.containerName = name
@@ -120,6 +120,9 @@ func (o options) apply(s service, i int) service {
 		s.environment = append(s.environment, pair{key, value})
 	}
 	s.labels = append(s.labels, o.pairs("labels")...)
+	if command := o.list("command"); len(command) > 0 {
+		s.command = command
+	}
 	s.volumes = append(s.volumes, o.list("volumes")...)
 	genlog.Debug("compose: options applied", "unit", s.name, "container", s.containerName, "environment", len(s.environment), "labels", len(s.labels))
 	return s

@@ -20,6 +20,7 @@ import (
 
 const (
 	keyCompose = "compose"
+	keyCommand = "command"
 	testImage  = "registry.test/o/app:latest"
 	keyShape   = "shape"
 	keyRuns    = "runs"
@@ -60,7 +61,7 @@ func doc(units map[string]any, extra map[string]any) *projectfile.Document {
 			},
 		}},
 		pfmodel.DeployExtensionNS: map[string]any{pfmodel.DeployDefault: units, testConfig: nil},
-		pfmodel.HealthExtensionNS: map[string]any{"combined": map[string]any{"command": []any{"healthcheck.d"}}},
+		pfmodel.HealthExtensionNS: map[string]any{"combined": map[string]any{keyCommand: []any{"healthcheck.d"}}},
 	}
 	for k, v := range extra {
 		exts[k] = v
@@ -279,7 +280,7 @@ func TestRenderNamesTheConfigurationThatFails(t *testing.T) {
 
 func TestRenderWithoutCombinedLeavesTheImageCheck(t *testing.T) {
 	pf := doc(map[string]any{unitWeb: unit(nil), "db": unit(nil)}, nil)
-	pf.Extensions[pfmodel.HealthExtensionNS] = map[string]any{"readiness": map[string]any{"command": []any{"readycheck.d"}}}
+	pf.Extensions[pfmodel.HealthExtensionNS] = map[string]any{"readiness": map[string]any{keyCommand: []any{"readycheck.d"}}}
 	assert.NotContains(t, renderString(t, pf), "healthcheck:", "readiness never stands in for the single compose signal")
 }
 
@@ -307,6 +308,7 @@ func devOptions() map[string]any {
 			"environment":     []any{"LANG", "B19_VERBOSITY=debug"},
 			"labels":          map[string]any{"com.docker.compose.watch": true},
 			"volumes":         []any{"/etc/localtime:/etc/localtime:ro"},
+			keyCommand:        []any{"sleep", "infinity"},
 			"publish":         false,
 			keySize:           "xlarge",
 		},
@@ -333,12 +335,14 @@ func TestRenderConfigurationOptions(t *testing.T) {
 	assert.Contains(t, got, "      LANG:\n      B19_VERBOSITY: \"debug\"\n")
 	assert.Contains(t, got, "      com.docker.compose.watch: \"true\"\n")
 	assert.Contains(t, got, "      - /etc/localtime:/etc/localtime:ro\n")
+	assert.Equal(t, 2, strings.Count(got, "    command:\n      - \"sleep\"\n      - \"infinity\"\n"), "the command option runs in every unit")
 	assert.Contains(t, got, "networks:\n  default:\n    name: ${M6E_NETWORK}\n    external: true\n")
 	assert.NotContains(t, got, "ports:", "publish false publishes no port")
 	assert.Equal(t, 2, strings.Count(got, "cpus: \"4.0\"\n          memory: 8g"), "the size option sizes every unit")
 	assert.NotContains(t, got, "traefik.", "publish false routes nothing")
 	plain := renderString(t, doc(units, devOptions()))
 	assert.NotContains(t, plain, "container_name", "another configuration's options stay its own")
+	assert.NotContains(t, plain, "command:", "a configuration with no command option keeps the image's own")
 	assert.Contains(t, plain, "traefik.docker.network: \"edge\"", "a shared scalar option still reaches every configuration")
 }
 
