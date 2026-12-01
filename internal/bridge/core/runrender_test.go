@@ -161,6 +161,22 @@ func TestRunRenderMarkerRefusesHandEdited(t *testing.T) {
 	assert.Error(t, err, "marker policy must refuse a file that lacks the sentinel")
 }
 
+func TestRunRenderDetachLeavesHandEditedAlone(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, testStubTXT)
+	require.NoError(t, os.WriteFile(target, []byte("hand-edited, no marker"), 0o644))
+
+	r := &stubRenderer{
+		filename: testStubTXT,
+		policy:   core.Policy{Marker: true, Detach: true},
+		content:  []byte("# pf-cli-managed: yes\ngenerated"),
+	}
+	require.NoError(t, core.RunRender(r, &projectfile.Document{}, core.Options{Dir: dir}), "a detached file is no refusal")
+	require.NoError(t, core.RunRender(r, &projectfile.Document{}, core.Options{Dir: dir, Check: true, DryRun: true, WarnOnly: false}), "a detached file is no drift")
+	data, _ := os.ReadFile(target)
+	assert.Equal(t, "hand-edited, no marker", string(data))
+}
+
 func TestRunRenderMarkerAllowsManagedFile(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, testStubTXT)

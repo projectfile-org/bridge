@@ -29,7 +29,7 @@ func (Bridge) Name() string             { return "compose" }
 func (Bridge) Filename() string         { return root }
 func (Bridge) Aliases() []string        { return nil }
 func (Bridge) Labels() (string, string) { return root + "/<configuration>.yaml", "projectfile" }
-func (Bridge) Policy() core.Policy      { return core.Policy{Marker: true} }
+func (Bridge) Policy() core.Policy      { return core.Policy{Marker: true, Detach: true} }
 func (Bridge) Describe() string {
 	return root + "/<configuration>.yaml from org.projectfile.deploy configurations (one-way render)"
 }

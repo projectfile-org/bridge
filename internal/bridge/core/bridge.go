@@ -65,6 +65,8 @@ type Policy struct {
 	// it freely; its absence means a human detached it by removing the
 	// comment, and the dispatcher leaves it alone.
 	Marker bool
+	// Detach leaves an unmarked existing file alone with a status line instead of refusing it, so one detached file never fails a multi-file render.
+	Detach bool
 }
 
 // RequiredFieldsBridge is an optional capability for either Syncer or

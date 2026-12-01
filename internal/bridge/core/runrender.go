@@ -41,7 +41,7 @@ func RunRender(r Renderer, pf *projectfile.Document, opts Options) error {
 		return previewOutput(out)
 	}
 	if opts.Check {
-		return checkOutput(opts.Dir, out, opts)
+		return checkOutput(opts.Dir, out, r.Policy(), opts)
 	}
 	return writeOutput(opts.Dir, out, r.Policy(), opts)
 }
@@ -102,7 +102,7 @@ func previewOutput(out Output) error {
 // Whether the verdict is fatal is opts.WarnOnly's call, not this function's.
 // Either way the drift enters the warning ledger, so a lenient run still ends
 // with the whole list stated where the reader cannot miss it.
-func checkOutput(dir string, out Output, opts Options) error {
+func checkOutput(dir string, out Output, policy Policy, opts Options) error {
 	names := make([]string, 0, len(out.Files))
 	for name := range out.Files {
 		names = append(names, name)
@@ -125,6 +125,8 @@ func checkOutput(dir string, out Output, opts Options) error {
 			drifted = append(drifted, rel)
 		case readErr != nil:
 			return fmt.Errorf("read existing %s: %w", rel, readErr)
+		case policy.Detach && !HasMarker(existing):
+			genlog.Plain(fmt.Sprintf("bridge: %s (detached — left alone)", rel))
 		case !bytes.Equal(existing, out.Files[rel]):
 			warn.Record("drift: file no longer matches the projectfile", "file", rel)
 			if opts.Diff {
@@ -221,6 +223,9 @@ func writeOutput(dir string, out Output, policy Policy, opts Options) error {
 			// fall through with status=created
 		case readErr != nil:
 			return fmt.Errorf("read existing %s: %w", rel, readErr)
+		case policy.Marker && !HasMarker(existing) && !opts.Force && policy.Detach:
+			genlog.Plain(fmt.Sprintf("bridge: %s (detached — left alone)", rel))
+			continue
 		case policy.Marker && !HasMarker(existing) && !opts.Force:
 			genlog.Warn("refused (hand-edited)", "file", rel, "hint", "re-run with --force to overwrite")
 			refusals++
