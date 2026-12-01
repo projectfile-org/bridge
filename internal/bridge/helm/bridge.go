@@ -8,6 +8,7 @@ package helm
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/genlog"
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
@@ -16,6 +17,9 @@ import (
 
 // root is the directory every generated chart sits under, relative to the project root.
 const root = ".helm"
+
+// valuesDir holds one values file per deploy configuration inside a chart.
+const valuesDir = "values"
 
 // Bridge implements core.Renderer for the helm projection of org.projectfile.deploy.
 type Bridge struct{}
@@ -60,18 +64,40 @@ func retired(dir string, files map[string][]byte) map[string][]byte {
 		genlog.Debug("helm: no chart directory to retire", "dir", dir, "err", err)
 		return nil
 	}
-	var out map[string][]byte
+	out := map[string][]byte{}
 	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
 		at := root + "/" + e.Name() + "/"
-		if _, kept := files[at+"Chart.yaml"]; kept || !e.IsDir() {
+		for _, name := range configFiles(dir, at) {
+			if _, kept := files[at+name]; !kept {
+				genlog.Debug("helm: retire configuration values", "chart", e.Name(), "file", name)
+				out[at+name] = nil
+			}
+		}
+		if _, kept := files[at+"Chart.yaml"]; kept {
 			continue
 		}
 		genlog.Debug("helm: retire chart", "chart", e.Name())
-		if out == nil {
-			out = map[string][]byte{}
-		}
 		for _, name := range chartFiles {
 			out[at+name] = nil
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// configFiles lists the configuration values files of one chart directory; the runner leaves an unmarked one alone.
+func configFiles(dir, at string) []string {
+	entries, _ := os.ReadDir(filepath.Join(dir, at, valuesDir))
+	var out []string
+	for _, e := range entries {
+		name := valuesDir + "/" + e.Name()
+		if strings.HasSuffix(name, ".yaml") {
+			out = append(out, name)
 		}
 	}
 	return out

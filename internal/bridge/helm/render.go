@@ -44,6 +44,7 @@ type chart struct {
 // lowering carries what every unit reads while it lowers.
 type lowering struct {
 	pf        *projectfile.Document
+	config    string
 	repo, tag string
 	gateway   map[string]string
 	artifacts map[string]pfmodel.Artifact
@@ -65,7 +66,7 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 		return nil, fmt.Errorf("%s: helm needs identity.version for the chart version", deployNS)
 	}
 	ref := deployunit.PrimaryRef(pf)
-	l := &lowering{pf: pf, artifacts: map[string]pfmodel.Artifact{}, tag: releaseTag(pf), gateway: gatewayOption(pf)}
+	l := &lowering{pf: pf, config: pfmodel.DeployDefault, artifacts: map[string]pfmodel.Artifact{}, tag: releaseTag(pf), gateway: gatewayOption(pf)}
 	if l.repo = repository(ref); l.repo == "" {
 		return nil, fmt.Errorf("%s: helm needs an image, and org.projectfile.sinks composes no primary ref", deployNS)
 	}
@@ -80,6 +81,10 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 		genlog.Debug("helm: chart name", "unit", u.Name, "chart", c.name, "units", len(units))
 		charts = append(charts, c)
 	}
+	overlays, err := l.configurations(charts)
+	if err != nil {
+		return nil, err
+	}
 	if len(l.errs) > 0 {
 		return nil, errors.Join(l.errs...)
 	}
@@ -88,8 +93,53 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 		for name, body := range write(pf, l, c) {
 			files[root+"/"+c.name+"/"+name] = body
 		}
+		for config, values := range overlays[c.unit] {
+			path := root + "/" + c.name + "/" + configValues(config)
+			files[path] = yamlFile(pf, path, values)
+		}
 	}
 	return files, nil
+}
+
+// configValues is the chart path of one configuration's values file.
+func configValues(config string) string {
+	return valuesDir + "/" + config + ".yaml"
+}
+
+// configurations lowers every configuration but default, returning per unit and configuration what it changes over default.
+func (l *lowering) configurations(charts []chart) (map[string]map[string]any, error) {
+	names, err := pfmodel.GetDeployConfigurations(l.pf)
+	if err != nil {
+		return nil, err
+	}
+	base := map[string]chart{}
+	for _, c := range charts {
+		base[c.unit] = c
+	}
+	out := map[string]map[string]any{}
+	for _, config := range names {
+		units, err := pfmodel.GetDeployUnits(l.pf, config)
+		if err != nil {
+			return nil, err
+		}
+		cl := *l
+		cl.config, cl.errs = config, nil
+		for _, u := range units {
+			from, ok := base[u.Name]
+			genlog.Debug("helm: configuration unit", "configuration", config, "unit", u.Name, "in-default", ok)
+			if !ok {
+				l.fail("%s.%s.%s: helm renders a chart per default unit, and default has no %q", deployNS, config, u.Name, u.Name)
+				continue
+			}
+			values := map[string]any{libraryName: diffMaps(toMap(from.values), toMap(cl.unit(u).values))}
+			if out[u.Name] == nil {
+				out[u.Name] = map[string]any{}
+			}
+			out[u.Name][config] = values
+		}
+		l.errs = append(l.errs, cl.errs...)
+	}
+	return out, nil
 }
 
 // chartName is the project name for a project's only unit, else the project name joined with the unit's.
@@ -135,7 +185,7 @@ func (l *lowering) fail(format string, args ...any) {
 
 // unit lowers one deploy unit into the library values of one chart.
 func (l *lowering) unit(u pfmodel.DeployUnit) chart {
-	at := deployNS + "." + pfmodel.DeployDefault + "." + u.Name
+	at := deployNS + "." + l.config + "." + u.Name
 	c := chart{unit: u.Name, artifact: u.Runs}
 	v := &c.values
 	v.Component, v.Shape, v.Size = u.Name, u.Shape, u.Size

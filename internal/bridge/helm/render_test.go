@@ -40,6 +40,10 @@ const (
 	keyTag     = "tag"
 	keySize    = "size"
 	keyCommand = "command"
+	chartGone  = "gone"
+	keyChanged = "changed"
+	keyList    = "list"
+	keyNested  = "nested"
 )
 
 // doc builds a document at version 1.2.3 with one `app` artifact (an http port, a udp port, a secret password setting) and the given units.
@@ -305,7 +309,7 @@ func TestChartFilesNameEveryRenderedFile(t *testing.T) {
 
 func TestRenderRetiresAChartNoUnitRenders(t *testing.T) {
 	dir := t.TempDir()
-	for _, chart := range []string{"app", "gone"} {
+	for _, chart := range []string{"app", chartGone} {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, ".helm", chart), 0o750))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".helm", "stray.txt"), nil, 0o600))
@@ -357,4 +361,65 @@ func TestRenderGatewayOption(t *testing.T) {
 	assert.Contains(t, files[webValues], "          - namespaceSelector: {}\n", "no namespace admits every one")
 	delete(gateway, keyName)
 	assert.Contains(t, renderFiles(t, pf)[webSchema], "parentRefs", "a gateway without a name is no gateway")
+}
+
+// withConfig adds one deploy configuration overlay to a document.
+func withConfig(pf *projectfile.Document, name string, overlay any) *projectfile.Document {
+	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)[name] = overlay
+	return pf
+}
+
+func TestRenderConfigurationValues(t *testing.T) {
+	pf := withConfig(doc(map[string]any{unitWeb: unit(nil)}, nil), "ci", map[string]any{unitWeb: map[string]any{keySize: "large"}})
+	files := renderFiles(t, pf)
+	body := files[".helm/app/values/ci.yaml"]
+	require.NotEmpty(t, body, "a configuration renders its own values file")
+	assert.True(t, core.HasMarker([]byte(body)))
+	assert.Contains(t, body, "\nprojectfile:\n  scratch:\n    - name: tmp\n      path: /tmp\n      sizeLimit: 1Gi\n", "the scratch sized by the class follows the overlay")
+	assert.Contains(t, body, "  size: large\n")
+	assert.NotContains(t, body, "ci-placeholder", "placeholders stay in ci/test-values.yaml")
+	assert.NotContains(t, body, "component:", "only what the overlay changes is written")
+	assert.NotContains(t, files[webValues], "large", "values.yaml stays default")
+}
+
+func TestRenderConfigurationWithoutChangeWritesAnEmptyPatch(t *testing.T) {
+	pf := withConfig(doc(map[string]any{unitWeb: unit(nil)}, nil), "example", nil)
+	files := renderFiles(t, pf)
+	assert.True(t, strings.HasSuffix(files[".helm/app/values/example.yaml"], "\nprojectfile: {}\n"), "an overlay that changes nothing still names its configuration")
+}
+
+func TestRenderConfigurationDroppingAUnitWritesNothingForIt(t *testing.T) {
+	pf := withConfig(doc(map[string]any{unitWeb: unit(nil), "worker": unit(nil)}, nil), "ci", map[string]any{"worker": nil})
+	files := renderFiles(t, pf)
+	assert.Contains(t, files, ".helm/app-web/values/ci.yaml")
+	assert.NotContains(t, files, ".helm/app-worker/values/ci.yaml")
+}
+
+func TestRenderRefusesAUnitOnlyAConfigurationDeclares(t *testing.T) {
+	pf := withConfig(doc(map[string]any{unitWeb: unit(nil)}, nil), "ci", map[string]any{"extra": unit(nil)})
+	renderErr(t, pf, `org.projectfile.deploy.ci.extra: helm renders a chart per default unit`)
+}
+
+func TestRenderNamesTheConfigurationThatFails(t *testing.T) {
+	pf := withConfig(doc(map[string]any{unitWeb: unit(nil)}, nil), "ci", map[string]any{unitWeb: map[string]any{keySize: "huge"}})
+	renderErr(t, pf, `org.projectfile.deploy.ci.web.size: helm knows no size class "huge"`)
+}
+
+func TestRenderRetiresAStaleConfigurationValuesFile(t *testing.T) {
+	dir := t.TempDir()
+	values := filepath.Join(dir, ".helm", "app", valuesDir)
+	require.NoError(t, os.MkdirAll(values, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(values, "old.yaml"), []byte(core.Marker+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(values, "hand.yaml"), []byte("a: 1\n"), 0o600))
+	out, err := Bridge{}.Render(doc(map[string]any{unitWeb: unit(nil)}, nil), core.Options{Dir: dir})
+	require.NoError(t, err)
+	assert.Contains(t, out.Remove, ".helm/app/values/old.yaml")
+	assert.Len(t, out.Remove, 2, "the runner, not the bridge, leaves the hand-written one alone")
+}
+
+func TestDiffMaps(t *testing.T) {
+	from := map[string]any{"same": 1, keyChanged: 1, chartGone: 1, keyList: []any{1, 2}, keyNested: map[string]any{"a": 1, "b": 1}}
+	to := map[string]any{"same": 1, keyChanged: 2, "added": 1, keyList: []any{1}, keyNested: map[string]any{"a": 1, "b": 2}}
+	assert.Equal(t, map[string]any{keyChanged: 2, "added": 1, chartGone: nil, keyList: []any{1}, keyNested: map[string]any{"b": 2}}, diffMaps(from, to))
+	assert.Empty(t, diffMaps(from, from))
 }
