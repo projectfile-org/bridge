@@ -101,20 +101,39 @@ func GetDeployUnits(doc *projectfile.Document, configuration string) ([]DeployUn
 		if !ok {
 			continue
 		}
-		out = append(out, DeployUnit{
-			Name:   name,
-			Runs:   strVal(um, "runs"),
-			Shape:  strVal(um, "shape"),
-			Every:  strVal(um, "every"),
-			At:     strVal(um, "at"),
-			Size:   strVal(um, "size"),
-			Keeps:  parseKeeps(um),
-			Offers: parseOffers(um),
-			Needs:  parseNeeds(um),
-			Trust:  parseTrust(um["trust"]),
-		})
+		if IsCoordinates(strVal(um, "runs")) {
+			if um, err = foreignUnit(doc, um); err != nil {
+				return nil, fmt.Errorf("%s.%s.%s.runs: %w", DeployExtensionNS, configuration, name, err)
+			}
+		}
+		out = append(out, parseUnit(name, um))
 	}
 	return out, nil
+}
+
+// ForeignDeployUnit builds a unit named name that runs another project by its coordinates, over the owner's own unit.
+func ForeignDeployUnit(doc *projectfile.Document, name, coords string) (DeployUnit, error) {
+	um, err := foreignUnit(doc, map[string]any{"runs": coords})
+	if err != nil {
+		return DeployUnit{}, err
+	}
+	return parseUnit(name, um), nil
+}
+
+// parseUnit reads one unit's fields from its map.
+func parseUnit(name string, um map[string]any) DeployUnit {
+	return DeployUnit{
+		Name:   name,
+		Runs:   strVal(um, "runs"),
+		Shape:  strVal(um, "shape"),
+		Every:  strVal(um, "every"),
+		At:     strVal(um, "at"),
+		Size:   strVal(um, "size"),
+		Keeps:  parseKeeps(um),
+		Offers: parseOffers(um),
+		Needs:  parseNeeds(um),
+		Trust:  parseTrust(um["trust"]),
+	}
 }
 
 // implicitUnit is the default of a deploy block that declares no unit: one singleton named after the project, running its only image artifact.

@@ -16,7 +16,7 @@ import (
 // YAML keys reused across the shield fixtures below. Declared as constants to
 // satisfy goconst.
 const (
-	keyShieldName = "name"
+	keyName       = "name"
 	keyShieldImg  = "img"
 	keyShieldHref = "href"
 	keyShields    = "shields"
@@ -30,14 +30,14 @@ func TestGetReadmeExtensionShields(t *testing.T) {
 				"blocks": []any{"basics", "badges", "license"},
 				keyShields: []any{
 					map[string]any{
-						keyShieldName: "dockerhub pulls",
+						keyName:       "dockerhub pulls",
 						keyShieldImg:  "https://img.shields.io/docker/pulls/foo",
 						keyShieldHref: "https://hub.docker.com/r/foo",
 						"alt":         "Docker Hub pulls",
 					},
 					map[string]any{
 						// alt omitted — render layer must fall back to name.
-						keyShieldName: "go report",
+						keyName:       "go report",
 						keyShieldImg:  "https://goreportcard.com/badge/foo",
 						keyShieldHref: "https://goreportcard.com/report/foo",
 					},
@@ -68,7 +68,7 @@ func TestGetReadmeExtensionShieldsSkipsMalformed(t *testing.T) {
 			pfmodel.ReadmeExtensionNS: map[string]any{
 				keyShields: []any{
 					"not-a-map",
-					map[string]any{keyShieldName: "ok", keyShieldImg: "i", keyShieldHref: "h"},
+					map[string]any{keyName: "ok", keyShieldImg: "i", keyShieldHref: "h"},
 				},
 			},
 		},
@@ -91,13 +91,13 @@ func TestGetReadmeExtensionShieldsParsesPriority(t *testing.T) {
 			pfmodel.ReadmeExtensionNS: map[string]any{
 				keyShields: []any{
 					map[string]any{
-						keyShieldName: "support-ukraine",
-						keyShieldImg:  "https://example.test/ukr.svg",
-						keyPriority:   300,
+						keyName:      "support-ukraine",
+						keyShieldImg: "https://example.test/ukr.svg",
+						keyPriority:  300,
 					},
 					map[string]any{
-						keyShieldName: "changelog",
-						keyShieldImg:  "https://example.test/log.svg",
+						keyName:      "changelog",
+						keyShieldImg: "https://example.test/log.svg",
 						// priority omitted — stays zero.
 					},
 				},

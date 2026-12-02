@@ -33,7 +33,7 @@ var capabilities = map[string]string{"network-admin": "NET_ADMIN"}
 
 // chart is everything one unit lowers to: the library values and what the operator still owes.
 type chart struct {
-	unit, artifact string
+	unit, artifact, summary string
 	// name is the chart's own name: its directory under .helm/ and its OCI repository.
 	name     string
 	values   libValues
@@ -90,7 +90,7 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 	}
 	files := map[string][]byte{}
 	for _, c := range charts {
-		for name, body := range write(pf, l, c) {
+		for name, body := range write(pf, c) {
 			files[root+"/"+c.name+"/"+name] = body
 		}
 		for config, values := range overlays[c.unit] {
@@ -194,10 +194,14 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 	if !shapes[u.Shape] {
 		l.fail("%s.shape: helm cannot run a %q unit yet", at, u.Shape)
 	}
-	artifact, ok := l.artifacts[u.Runs]
-	if !ok {
-		l.fail("%s.runs: helm finds no artifact %q in org.projectfile.artifacts", at, u.Runs)
+	doc, artifact, image, err := l.owner(u.Runs)
+	if err != nil {
+		l.fail("%s.runs: %v", at, err)
 		return c
+	}
+	c.artifact, c.summary, v.Image = artifact.Key, artifact.Summary, image
+	if v.Image.Repository == "" {
+		l.fail("%s.runs: helm needs an image, and the sinks of %q compose no primary ref", at, u.Runs)
 	}
 	if v.Size == "" {
 		v.Size = deployunit.DefaultSize
@@ -208,7 +212,7 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 		p = deployunit.Presets[deployunit.DefaultSize]
 	}
 	v.Scratch = []libScratch{{"tmp", "/tmp", mebibytes(p.MemoryMiB / 4)}, {"b19", "/run/b19", mebibytes(p.MemoryMiB / 8)}}
-	l.health(v, u.Runs)
+	l.health(v, doc, artifact.Key)
 	l.trust(v, at, u.Trust)
 	l.keeps(v, at, u.Keeps)
 	l.offers(&c, at, artifact, u.Offers)
@@ -216,17 +220,36 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 	return c
 }
 
+// owner is the document, artifact and image a unit runs: the project's own, or a foreign project's published image.
+func (l *lowering) owner(runs string) (*projectfile.Document, pfmodel.Artifact, libImage, error) {
+	if !pfmodel.IsCoordinates(runs) {
+		artifact, ok := l.artifacts[runs]
+		genlog.Debug("helm: own artifact", "runs", runs, "found", ok)
+		if !ok {
+			return nil, artifact, libImage{}, fmt.Errorf("helm finds no artifact %q in org.projectfile.artifacts", runs)
+		}
+		return l.pf, artifact, libImage{Repository: l.repo, Tag: l.tag}, nil
+	}
+	f, err := pfmodel.ResolveForeign(l.pf, runs)
+	if err != nil {
+		return nil, f.Artifact, libImage{}, err
+	}
+	image := libImage{Repository: repository(deployunit.PrimaryRef(f.Owner)), Tag: releaseTag(f.Owner)}
+	genlog.Debug("helm: foreign artifact", "runs", runs, "artifact", f.Artifact.Key, "repository", image.Repository, "tag", image.Tag)
+	return f.Owner, f.Artifact, image, nil
+}
+
 // health lowers the readiness and liveness checks to probes, answers to the helm test, and stop-timeout to the grace period.
-func (l *lowering) health(v *libValues, artifact string) {
-	ready, err := pfmodel.Readiness(l.pf, artifact)
+func (l *lowering) health(v *libValues, doc *projectfile.Document, artifact string) {
+	ready, err := pfmodel.Readiness(doc, artifact)
 	if err != nil {
 		l.fail("%s: helm cannot read readiness: %v", pfmodel.HealthExtensionNS, err)
 	}
-	live, err := pfmodel.Liveness(l.pf, artifact)
+	live, err := pfmodel.Liveness(doc, artifact)
 	if err != nil {
 		l.fail("%s: helm cannot read liveness: %v", pfmodel.HealthExtensionNS, err)
 	}
-	answers, err := pfmodel.Answers(l.pf, artifact)
+	answers, err := pfmodel.Answers(doc, artifact)
 	if err != nil {
 		l.fail("%s: helm cannot read answers: %v", pfmodel.HealthExtensionNS, err)
 	}
@@ -237,7 +260,7 @@ func (l *lowering) health(v *libValues, artifact string) {
 	if len(answers) > 0 {
 		v.Test = &libTest{Command: answers}
 	}
-	grace, err := pfmodel.StopGrace(l.pf, artifact)
+	grace, err := pfmodel.StopGrace(doc, artifact)
 	if err != nil {
 		l.fail("%s: helm cannot read stop-timeout: %v", pfmodel.HealthExtensionNS, err)
 	}

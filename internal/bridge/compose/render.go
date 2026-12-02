@@ -126,6 +126,9 @@ func render(pf *projectfile.Document, configuration string) ([]byte, error) {
 	for _, a := range artifacts {
 		l.artifacts[a.Key] = a
 	}
+	if units, err = provide(pf, configuration, units, opts.sub("providers")); err != nil {
+		return nil, err
+	}
 	for _, u := range units {
 		l.units[u.Name] = u
 	}
@@ -137,7 +140,7 @@ func render(pf *projectfile.Document, configuration string) ([]byte, error) {
 	}
 	services := make([]service, 0, len(units))
 	for i, u := range units {
-		services = append(services, opts.apply(l.unit(u), i))
+		services = append(services, opts.apply(l.unit(u), i, !pfmodel.IsCoordinates(u.Runs)))
 	}
 	if len(l.errs) > 0 {
 		return nil, errors.Join(l.errs...)
@@ -178,11 +181,12 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	default:
 		l.fail("%s.shape: compose cannot run a %q unit yet", at, u.Shape)
 	}
-	artifact, ok := l.artifacts[u.Runs]
-	if !ok {
-		l.fail("%s.runs: compose finds no artifact %q in org.projectfile.artifacts", at, u.Runs)
+	doc, artifact, image, err := l.owner(u.Runs)
+	if err != nil {
+		l.fail("%s.runs: %v", at, err)
 		return s
 	}
+	s.image = image
 	size := u.Size
 	if l.size != "" {
 		size = l.size
@@ -197,7 +201,7 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	}
 	s.cpus, s.memory = p.CPUs, mebibytes(p.MemoryMiB)
 	s.tmpfs = []string{"/tmp:size=" + mebibytes(p.MemoryMiB/4), "/run/b19:size=" + mebibytes(p.MemoryMiB/8)}
-	l.health(&s, u.Runs)
+	l.health(&s, doc, artifact.Key)
 	l.trust(&s, at, u.Trust)
 	l.keeps(&s, at, u.Keeps)
 	l.offers(&s, at, artifact, u.Offers)
@@ -205,9 +209,24 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	return s
 }
 
+// owner is the document, artifact and image a unit runs: the project's own, or a foreign project's under its images entry.
+func (l *lowering) owner(runs string) (*projectfile.Document, pfmodel.Artifact, string, error) {
+	if !pfmodel.IsCoordinates(runs) {
+		artifact, ok := l.artifacts[runs]
+		genlog.Debug("compose: own artifact", "runs", runs, "found", ok)
+		if !ok {
+			return nil, artifact, "", fmt.Errorf("compose finds no artifact %q in org.projectfile.artifacts", runs)
+		}
+		return l.pf, artifact, l.image, nil
+	}
+	f, err := pfmodel.ResolveForeign(l.pf, runs)
+	genlog.Debug("compose: foreign artifact", "runs", runs, "image", f.Image, "artifact", f.Artifact.Key, "err", err)
+	return f.Owner, f.Artifact, "${" + f.Image + "}", err
+}
+
 // health lowers the artifact's combined check to a compose healthcheck and its stop-timeout to a stop grace period.
-func (l *lowering) health(s *service, artifact string) {
-	check, err := pfmodel.Combined(l.pf, artifact)
+func (l *lowering) health(s *service, doc *projectfile.Document, artifact string) {
+	check, err := pfmodel.Combined(doc, artifact)
 	if err != nil {
 		l.fail("%s: compose cannot read the combined check: %v", pfmodel.HealthExtensionNS, err)
 	}
@@ -215,7 +234,7 @@ func (l *lowering) health(s *service, artifact string) {
 	if len(check) > 0 {
 		s.health = append([]string{"CMD"}, check...)
 	}
-	grace, err := pfmodel.StopGrace(l.pf, artifact)
+	grace, err := pfmodel.StopGrace(doc, artifact)
 	if err != nil {
 		l.fail("%s: compose cannot read stop-timeout: %v", pfmodel.HealthExtensionNS, err)
 	}
@@ -369,10 +388,40 @@ func (l *lowering) condition(target string) string {
 	if u.Shape == shapeOnce {
 		return "service_completed_successfully"
 	}
-	if check, _ := pfmodel.Combined(l.pf, u.Runs); len(check) > 0 {
-		return "service_healthy"
+	if doc, artifact, _, err := l.owner(u.Runs); err == nil {
+		if check, _ := pfmodel.Combined(doc, artifact.Key); len(check) > 0 {
+			return "service_healthy"
+		}
 	}
 	return "service_started"
+}
+
+// provide adds a unit for every capability a provider meets and points each such need at it.
+func provide(pf *projectfile.Document, configuration string, units []pfmodel.DeployUnit, providers options) ([]pfmodel.DeployUnit, error) {
+	named := map[string]bool{}
+	for _, u := range units {
+		named[u.Name] = true
+	}
+	var added []pfmodel.DeployUnit
+	for i := range units {
+		for j, n := range units[i].Needs {
+			coords := providers.str(n.Is)
+			genlog.Debug("compose: provider", "configuration", configuration, "unit", units[i].Name, "need", n.Name, "is", n.Is, "provider", coords)
+			if coords == "" {
+				continue
+			}
+			if !named[n.Is] {
+				u, err := pfmodel.ForeignDeployUnit(pf, n.Is, coords)
+				if err != nil {
+					return nil, fmt.Errorf("%s.%s.providers.%s: %w", pfmodel.BridgeExtensionNS+"."+optionsKey, configuration, n.Is, err)
+				}
+				named[n.Is] = true
+				added = append(added, u)
+			}
+			units[i].Needs[j].Is = unitPrefix + n.Is
+		}
+	}
+	return append(units, added...), nil
 }
 
 // mebibytes spells a MiB count the way compose reads it: whole GiB as `g`, else `m`.

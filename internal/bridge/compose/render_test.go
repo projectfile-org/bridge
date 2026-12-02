@@ -5,6 +5,8 @@
 package compose
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,29 +21,32 @@ import (
 )
 
 const (
-	keyCompose = "compose"
-	keyCommand = "command"
-	testImage  = "registry.test/o/app:latest"
-	keyShape   = "shape"
-	keyRuns    = "runs"
-	keyOffers  = "offers"
-	keyNeeds   = "needs"
-	artApp     = "app"
-	unitWeb    = "web"
-	portHTTP   = "http"
-	keyPort    = "port"
-	offerSite  = "site"
-	keyHost    = "host"
-	keyWorth   = "worth"
-	domainExpr = "${domain}"
-	testConfig = "example"
-	unitWorker = "worker"
-	keyName    = "name"
-	keySize    = "size"
-	offerAdmin = "admin"
-	netEdge    = "edge"
-	keyPublic  = "public"
-	keyNetwork = "network"
+	keyCompose  = "compose"
+	keyCommand  = "command"
+	testImage   = "registry.test/o/app:latest"
+	keyShape    = "shape"
+	keyRuns     = "runs"
+	keyOffers   = "offers"
+	keyNeeds    = "needs"
+	artApp      = "app"
+	unitWeb     = "web"
+	portHTTP    = "http"
+	keyPort     = "port"
+	offerSite   = "site"
+	keyHost     = "host"
+	keyWorth    = "worth"
+	domainExpr  = "${domain}"
+	testConfig  = "example"
+	unitWorker  = "worker"
+	keyName     = "name"
+	keySize     = "size"
+	offerAdmin  = "admin"
+	netEdge     = "edge"
+	keyPublic   = "public"
+	keyNetwork  = "network"
+	keyFills    = "fills"
+	capDatabase = "relational-database"
+	needStore   = "store"
 )
 
 // doc builds a document with one `app` artifact (an http port, a udp port, two settings), the given units and extras.
@@ -176,7 +181,7 @@ func TestRenderSettingsAndUnitNeeds(t *testing.T) {
 		"db":    unit(nil),
 		"setup": unit(map[string]any{keyShape: "once"}),
 		unitWeb: unit(map[string]any{keyNeeds: map[string]any{
-			"store":   map[string]any{"is": "unit:db", "fills": map[string]any{keyHost: keyHost}},
+			needStore: map[string]any{"is": "unit:db", keyFills: map[string]any{keyHost: keyHost}},
 			"migrate": "unit:setup",
 		}}),
 	}
@@ -191,7 +196,7 @@ func TestRenderSettingsAndUnitNeeds(t *testing.T) {
 func TestRenderRefusesKnownValueIntoSecret(t *testing.T) {
 	units := map[string]any{
 		"db":    unit(nil),
-		unitWeb: unit(map[string]any{keyNeeds: map[string]any{"store": map[string]any{"is": "unit:db", "fills": map[string]any{keyHost: "password"}}}}),
+		unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: map[string]any{"is": "unit:db", keyFills: map[string]any{keyHost: "password"}}}}),
 	}
 	_, err := render(doc(units, nil), testConfig)
 	require.Error(t, err)
@@ -365,4 +370,76 @@ func TestRenderReadOnlyOption(t *testing.T) {
 	assert.NotContains(t, string(dev), "read_only", "read-only false leaves the root writable")
 	assert.Contains(t, string(dev), "cap_drop: [ALL]", "a writable root keeps the rest of the hardening")
 	assert.Contains(t, renderString(t, doc(units, writable)), "    read_only: true\n", "another configuration stays read-only")
+}
+
+const (
+	dbCoords = "me.dbuho.o9s/postgresql"
+	dbOwner  = `identity: {namespace: me.dbuho.o9s, name: postgresql}
+org.projectfile.artifacts:
+  postgresql: {kind: service, ports: [{name: sql, port: 5432}]}
+org.projectfile.health:
+  combined: {command: [pg-ready]}
+org.projectfile.deploy:
+  default:
+    database: {runs: postgresql, shape: singleton, size: medium, keeps: {data: {at: /app/data/db, worth: irreplaceable}}}
+`
+)
+
+// foreignDoc serves the postgres owner and declares it as the O9S_POSTGRESQL_IMAGE entry.
+func foreignDoc(t *testing.T, units map[string]any, options map[string]any) *projectfile.Document {
+	t.Helper()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(dbOwner)) }))
+	t.Cleanup(srv.Close)
+	images := map[string]any{"O9S_POSTGRESQL_IMAGE": map[string]any{"coordinates": dbCoords, "projectfile": srv.URL + "/" + t.Name() + ".yaml"}}
+	extra := map[string]any{pfmodel.ImagesNS: images}
+	if options != nil {
+		extra[pfmodel.BridgeExtensionNS] = map[string]any{keyCompose: map[string]any{testConfig: options}}
+	}
+	return doc(units, extra)
+}
+
+// after returns body from the first marker on, failing the test when it is absent.
+func after(t *testing.T, body, marker string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(body, marker)
+	require.True(t, ok, "marker %q not rendered", marker)
+	return marker + rest
+}
+
+func TestRenderForeignUnit(t *testing.T) {
+	units := map[string]any{"db": map[string]any{keyRuns: dbCoords}, unitWeb: unit(nil)}
+	options := map[string]any{keyCommand: []any{"sleep", "infinity"}, "labels": map[string]any{"watch": "true"}}
+	body := renderString(t, foreignDoc(t, units, options))
+	db, _, _ := strings.Cut(after(t, body, "  db:\n"), "  web:\n")
+	assert.Contains(t, db, "    image: ${O9S_POSTGRESQL_IMAGE}\n", "the images entry names the foreign image")
+	assert.Contains(t, db, `test: ["CMD", "pg-ready"]`, "health comes from the owner")
+	assert.Contains(t, db, "db-data:/app/data/db", "keeps come from the owner's own unit")
+	assert.NotContains(t, db, "infinity", "the project's own command never reaches a foreign unit")
+	assert.NotContains(t, db, "watch", "the project's own labels never reach a foreign unit")
+	assert.Contains(t, after(t, body, "  web:\n"), "infinity", "the project's own unit keeps its command")
+}
+
+func TestRenderProviderMeetsACapability(t *testing.T) {
+	units := map[string]any{
+		unitWeb:    unit(map[string]any{keyNeeds: map[string]any{needStore: map[string]any{"is": capDatabase, keyFills: map[string]any{keyHost: keyHost}}}}),
+		unitWorker: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase, "mail": "internet"}}),
+	}
+	body := renderString(t, foreignDoc(t, units, map[string]any{"providers": map[string]any{capDatabase: dbCoords}}))
+	assert.Equal(t, 1, strings.Count(body, "\n  relational-database:\n"), "two needs share one provider unit")
+	assert.Contains(t, body, "image: ${O9S_POSTGRESQL_IMAGE}")
+	assert.Contains(t, body, "APP_DB_HOST: \"relational-database\"", "a host fill names the provider unit")
+	assert.Equal(t, 2, strings.Count(body, "      relational-database:\n        condition: service_healthy\n"), "each needing unit waits for the provider")
+	assert.NotContains(t, body, "  internet:\n", "a capability with no provider stays a need")
+}
+
+func TestRenderProviderFailsNamingTheOption(t *testing.T) {
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase}})}
+	_, err := render(foreignDoc(t, units, map[string]any{"providers": map[string]any{capDatabase: "me.dbuho.o9s/mariadb"}}), testConfig)
+	require.ErrorContains(t, err, "org.projectfile.bridge.compose.example.providers.relational-database")
+}
+
+func TestRenderForeignUnitUndeclared(t *testing.T) {
+	_, err := render(doc(map[string]any{"db": map[string]any{keyRuns: dbCoords}}, nil), testConfig)
+	require.ErrorContains(t, err, `no entry declares coordinates "me.dbuho.o9s/postgresql"`)
 }

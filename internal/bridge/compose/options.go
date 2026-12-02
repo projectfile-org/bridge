@@ -108,7 +108,7 @@ func (o options) pairs(key string) []pair {
 }
 
 // apply adds the configuration's container name, environment, labels, command, volumes and root mode to the i-th service.
-func (o options) apply(s service, i int) service {
+func (o options) apply(s service, i int, own bool) service {
 	if name := o.str("container-name"); name != "" {
 		s.containerName = name
 		if i > 0 {
@@ -118,6 +118,10 @@ func (o options) apply(s service, i int) service {
 	for _, item := range o.list("environment") {
 		key, value, _ := strings.Cut(item, "=")
 		s.environment = append(s.environment, pair{key, value})
+	}
+	if !own {
+		genlog.Debug("compose: options applied to a foreign unit", "unit", s.name, "container", s.containerName, "environment", len(s.environment))
+		return s
 	}
 	s.labels = append(s.labels, o.pairs("labels")...)
 	if command := o.list("command"); len(command) > 0 {

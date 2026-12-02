@@ -7,6 +7,8 @@ package helm
 import (
 	"encoding/json"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -422,4 +424,37 @@ func TestDiffMaps(t *testing.T) {
 	to := map[string]any{"same": 1, keyChanged: 2, "added": 1, keyList: []any{1}, keyNested: map[string]any{"a": 1, "b": 2}}
 	assert.Equal(t, map[string]any{keyChanged: 2, "added": 1, chartGone: nil, keyList: []any{1}, keyNested: map[string]any{"b": 2}}, diffMaps(from, to))
 	assert.Empty(t, diffMaps(from, from))
+}
+
+// routerOwner is the published projectfile of the project a foreign unit runs.
+const routerOwner = `identity: {namespace: me.dbuho.f5m, name: i2p, version: 2.10.0}
+org.projectfile.sinks: {r: {ref: "registry.test/${path}:${tag}", role: primary}}
+org.projectfile.image: {path: f5m/i2p, tag: latest}
+org.projectfile.artifacts:
+  i2p: {kind: service, summary: I2P router}
+org.projectfile.health:
+  readiness: {command: [router-ready]}
+`
+
+func TestRenderForeignUnitChart(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(routerOwner)) }))
+	t.Cleanup(srv.Close)
+	pf := doc(map[string]any{unitWeb: unit(nil), "router": map[string]any{keyRuns: "me.dbuho.f5m/i2p", "shape": "singleton"}}, nil)
+	pf.Extensions[pfmodel.ImagesNS] = map[string]any{"F5M_I2P_IMAGE": map[string]any{"coordinates": "me.dbuho.f5m/i2p", "projectfile": srv.URL + "/i2p.yaml"}}
+	files := renderFiles(t, pf)
+	var values, readme string
+	for path, body := range files {
+		switch {
+		case strings.HasSuffix(path, "router/values.yaml"):
+			values = body
+		case strings.HasSuffix(path, "router/README.md"):
+			readme = body
+		}
+	}
+	require.NotEmpty(t, values, "the foreign unit gets its own chart")
+	assert.Contains(t, values, "repository: registry.test/f5m/i2p", "the owner's sinks compose the image")
+	assert.Contains(t, values, "tag: 2.10.0", "the owner's release tags it")
+	assert.Contains(t, values, "router-ready", "probes come from the owner")
+	assert.Contains(t, readme, "I2P router", "the owner's artifact describes the chart")
 }
