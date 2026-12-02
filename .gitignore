@@ -12,6 +12,8 @@
 *.test
 .container/*/locale/*.mo
 .env
+.helm/*/Chart.lock
+.helm/*/charts/
 .makefile/bootstrap
 .secrets/
 .worktrees/
