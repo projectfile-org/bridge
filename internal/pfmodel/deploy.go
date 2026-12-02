@@ -46,11 +46,12 @@ type DeployOffer struct {
 	At   string
 }
 
-// DeployNeed is one thing a unit needs: a capability (or `unit:<name>`) and the settings it fills, by part.
+// DeployNeed is one thing a unit needs: a capability (or `unit:<name>`), the protocol it dials and the settings it fills, by part.
 type DeployNeed struct {
-	Name  string
-	Is    string
-	Fills map[string]string
+	Name   string
+	Is     string
+	Speaks string
+	Fills  map[string]string
 }
 
 // DeployTrust is how far a unit is trusted and the powers it cannot run without.
@@ -264,7 +265,7 @@ func parseNeeds(um map[string]any) []DeployNeed {
 			continue
 		}
 		nm, _ := m[name].(map[string]any)
-		out = append(out, DeployNeed{Name: name, Is: strVal(nm, "is"), Fills: strMapVal(nm, "fills")})
+		out = append(out, DeployNeed{Name: name, Is: strVal(nm, "is"), Speaks: strVal(nm, "speaks"), Fills: strMapVal(nm, "fills")})
 	}
 	return out
 }

@@ -6,6 +6,7 @@ package pfmodel
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -138,4 +139,21 @@ func foreignUnit(doc *projectfile.Document, um map[string]any) (map[string]any, 
 	merged, _ := mergepatch.Apply(base, um).(map[string]any)
 	merged["runs"] = coords
 	return merged, nil
+}
+
+// Fits reports whether an artifact meets a need: a port speaking its protocol that provides its capability, or one that declares neither.
+func Fits(a Artifact, n DeployNeed) bool {
+	for _, p := range a.Ports {
+		speaks := n.Speaks == "" || p.Speaks == "" || p.Speaks == n.Speaks
+		provides := len(p.Provides) == 0 || slices.Contains(p.Provides, n.Is)
+		genlog.Debug("provider port", "artifact", a.Key, "port", p.Port, "speaks", p.Speaks, "provides", p.Provides, "need", n.Name, "is", n.Is, "wants", n.Speaks)
+		if !speaks || !provides {
+			continue
+		}
+		if p.Speaks == "" || len(p.Provides) == 0 {
+			genlog.Warn("provider port declares no speaks or provides, accepted unchecked", "artifact", a.Key, "port", p.Port, "need", n.Name)
+		}
+		return true
+	}
+	return false
 }

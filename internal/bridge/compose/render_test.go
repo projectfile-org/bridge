@@ -47,6 +47,10 @@ const (
 	keyFills    = "fills"
 	capDatabase = "relational-database"
 	needStore   = "store"
+	keySpeaks   = "speaks"
+	keyPassword = "password"
+	keyProvider = "providers"
+	protoPG     = "postgresql"
 )
 
 // doc builds a document with one `app` artifact (an http port, a udp port, two settings), the given units and extras.
@@ -57,12 +61,12 @@ func doc(units map[string]any, extra map[string]any) *projectfile.Document {
 		pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{
 			"kind": "service",
 			"ports": []any{
-				map[string]any{keyPort: 8080, keyName: portHTTP, "protocol": "tcp", "speaks": portHTTP},
+				map[string]any{keyPort: 8080, keyName: portHTTP, "protocol": "tcp", keySpeaks: portHTTP},
 				map[string]any{keyPort: 51820, keyName: "wg", "protocol": "udp"},
 			},
 			"settings": map[string]any{
-				"password": map[string]any{"env": "APP_DB_PASSWORD", "secret": true},
-				keyHost:    map[string]any{"env": "APP_DB_HOST"},
+				keyPassword: map[string]any{"env": "APP_DB_PASSWORD", "secret": true},
+				keyHost:     map[string]any{"env": "APP_DB_HOST"},
 			},
 		}},
 		pfmodel.DeployExtensionNS: map[string]any{pfmodel.DeployDefault: units, testConfig: nil},
@@ -196,7 +200,7 @@ func TestRenderSettingsAndUnitNeeds(t *testing.T) {
 func TestRenderRefusesKnownValueIntoSecret(t *testing.T) {
 	units := map[string]any{
 		"db":    unit(nil),
-		unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: map[string]any{"is": "unit:db", keyFills: map[string]any{keyHost: "password"}}}}),
+		unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: map[string]any{"is": "unit:db", keyFills: map[string]any{keyHost: keyPassword}}}}),
 	}
 	_, err := render(doc(units, nil), testConfig)
 	require.Error(t, err)
@@ -385,11 +389,29 @@ org.projectfile.deploy:
 `
 )
 
+// typedOwner declares what its port speaks and provides, and the password secret it reads.
+const typedOwner = `identity: {namespace: me.dbuho.o9s, name: postgresql}
+org.projectfile.artifacts:
+  postgresql:
+    kind: service
+    ports: [{name: sql, port: 5432, speaks: postgresql, provides: [relational-database]}]
+    settings: {password: {env: O9S_POSTGRESQL_PASSWORD, secret: true}}
+org.projectfile.deploy:
+  default:
+    database: {runs: postgresql, shape: singleton}
+`
+
 // foreignDoc serves the postgres owner and declares it as the O9S_POSTGRESQL_IMAGE entry.
 func foreignDoc(t *testing.T, units map[string]any, options map[string]any) *projectfile.Document {
 	t.Helper()
+	return ownerDoc(t, dbOwner, units, options)
+}
+
+// ownerDoc serves owner as the O9S_POSTGRESQL_IMAGE entry's projectfile.
+func ownerDoc(t *testing.T, owner string, units map[string]any, options map[string]any) *projectfile.Document {
+	t.Helper()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(dbOwner)) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(owner)) }))
 	t.Cleanup(srv.Close)
 	images := map[string]any{"O9S_POSTGRESQL_IMAGE": map[string]any{"coordinates": dbCoords, "projectfile": srv.URL + "/" + t.Name() + ".yaml"}}
 	extra := map[string]any{pfmodel.ImagesNS: images}
@@ -425,7 +447,7 @@ func TestRenderProviderMeetsACapability(t *testing.T) {
 		unitWeb:    unit(map[string]any{keyNeeds: map[string]any{needStore: map[string]any{"is": capDatabase, keyFills: map[string]any{keyHost: keyHost}}}}),
 		unitWorker: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase, "mail": "internet"}}),
 	}
-	body := renderString(t, foreignDoc(t, units, map[string]any{"providers": map[string]any{capDatabase: dbCoords}}))
+	body := renderString(t, foreignDoc(t, units, map[string]any{keyProvider: map[string]any{capDatabase: dbCoords}}))
 	assert.Equal(t, 1, strings.Count(body, "\n  relational-database:\n"), "two needs share one provider unit")
 	assert.Contains(t, body, "image: ${O9S_POSTGRESQL_IMAGE}")
 	assert.Contains(t, body, "APP_DB_HOST: \"relational-database\"", "a host fill names the provider unit")
@@ -435,11 +457,35 @@ func TestRenderProviderMeetsACapability(t *testing.T) {
 
 func TestRenderProviderFailsNamingTheOption(t *testing.T) {
 	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase}})}
-	_, err := render(foreignDoc(t, units, map[string]any{"providers": map[string]any{capDatabase: "me.dbuho.o9s/mariadb"}}), testConfig)
+	_, err := render(foreignDoc(t, units, map[string]any{keyProvider: map[string]any{capDatabase: "me.dbuho.o9s/mariadb"}}), testConfig)
 	require.ErrorContains(t, err, "org.projectfile.bridge.compose.example.providers.relational-database")
 }
 
 func TestRenderForeignUnitUndeclared(t *testing.T) {
 	_, err := render(doc(map[string]any{"db": map[string]any{keyRuns: dbCoords}}, nil), testConfig)
 	require.ErrorContains(t, err, `no entry declares coordinates "me.dbuho.o9s/postgresql"`)
+}
+
+func TestRenderProviderByProtocolSharesTheSecret(t *testing.T) {
+	need := map[string]any{"is": capDatabase, keySpeaks: protoPG, keyFills: map[string]any{keyHost: keyHost, keyPassword: keyPassword}}
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
+	body := renderString(t, ownerDoc(t, typedOwner, units, map[string]any{keyProvider: map[string]any{protoPG: dbCoords}}))
+	assert.Contains(t, body, "\n  postgresql:\n", "the provider unit is named after the protocol key")
+	assert.Contains(t, body, "APP_DB_HOST: \"postgresql\"", "a host fill names the provider unit")
+	assert.Contains(t, after(t, body, "  web:\n"), "      - o9s.postgresql.password\n", "the consumer reads the provider's own secret")
+	assert.NotContains(t, body, "app.db.password", "no second secret is minted for the same password")
+}
+
+func TestRenderProviderFallsBackToTheCapability(t *testing.T) {
+	need := map[string]any{"is": capDatabase, keySpeaks: protoPG}
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
+	body := renderString(t, ownerDoc(t, typedOwner, units, map[string]any{keyProvider: map[string]any{capDatabase: dbCoords}}))
+	assert.Contains(t, body, "\n  relational-database:\n", "a provider keyed by capability still meets a need that names its protocol")
+}
+
+func TestRenderProviderRefusesAnotherProtocol(t *testing.T) {
+	need := map[string]any{"is": capDatabase, keySpeaks: "mysql"}
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
+	_, err := render(ownerDoc(t, typedOwner, units, map[string]any{keyProvider: map[string]any{"mysql": dbCoords}}), testConfig)
+	require.ErrorContains(t, err, `providers.mysql: me.dbuho.o9s/postgresql provides no relational-database speaking "mysql" for need web.store`)
 }

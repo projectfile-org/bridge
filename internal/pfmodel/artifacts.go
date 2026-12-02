@@ -83,6 +83,8 @@ type ArtifactPort struct {
 	Protocol string
 	// Speaks is the application protocol (`http`, `resp`, `postgresql`); Protocol stays the transport.
 	Speaks string
+	// Provides lists the capabilities a need matches against this port, with Speaks.
+	Provides []string
 }
 
 // ArtifactSetting is one configuration input: the environment name it is read from, and whether it is a secret.
@@ -180,6 +182,7 @@ func parseArtifactPorts(em map[string]any) []ArtifactPort {
 			Name:     strVal(pm, "name"),
 			Protocol: strVal(pm, "protocol"),
 			Speaks:   strVal(pm, "speaks"),
+			Provides: strListVal(pm, "provides"),
 		})
 	}
 	return out

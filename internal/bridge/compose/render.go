@@ -224,6 +224,27 @@ func (l *lowering) owner(runs string) (*projectfile.Document, pfmodel.Artifact, 
 	return f.Owner, f.Artifact, "${" + f.Image + "}", err
 }
 
+// sharedSecrets maps each secret file the target unit reads to the consumer setting the need fills with it, matched by part.
+func (l *lowering) sharedSecrets(target string, fills map[string]string) map[string]string {
+	out := map[string]string{}
+	u, ok := l.units[target]
+	if !ok {
+		return out
+	}
+	_, artifact, _, err := l.owner(u.Runs)
+	if err != nil {
+		return out
+	}
+	for part, setting := range fills {
+		set, ok := artifact.Settings[part]
+		genlog.Debug("compose: shared secret", "target", target, "part", part, "setting", setting, "found", ok, "secret", set.Secret)
+		if ok && set.Secret && set.Env != "" {
+			out[strings.ToLower(strings.ReplaceAll(set.Env, "_", "."))] = setting
+		}
+	}
+	return out
+}
+
 // health lowers the artifact's combined check to a compose healthcheck and its stop-timeout to a stop grace period.
 func (l *lowering) health(s *service, doc *projectfile.Document, artifact string) {
 	check, err := pfmodel.Combined(doc, artifact)
@@ -347,6 +368,7 @@ func appendTraefik(labels []pair, router, name string, port int) []pair {
 // settings delivers every artifact setting: a secret file, a literal a unit need fills, or the operator's environment.
 func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, needs []pfmodel.DeployNeed) {
 	literal := map[string]string{}
+	shared := map[string]string{}
 	for _, n := range needs {
 		target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
 		genlog.Debug("compose: need", "unit", s.name, "need", n.Name, "is", n.Is, "fills", len(n.Fills))
@@ -356,6 +378,9 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 		s.dependsOn = append(s.dependsOn, pair{target, l.condition(target)})
 		if setting, ok := n.Fills["host"]; ok {
 			literal[setting] = target
+		}
+		for secret, setting := range l.sharedSecrets(target, n.Fills) {
+			shared[setting] = secret
 		}
 	}
 	for _, name := range deployunit.SortedKeys(artifact.Settings) {
@@ -371,6 +396,9 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 			s.environment = append(s.environment, pair{set.Env, value})
 		case set.Secret:
 			secret := strings.ToLower(strings.ReplaceAll(set.Env, "_", "."))
+			if from, ok := shared[name]; ok {
+				secret = from
+			}
 			s.secrets = append(s.secrets, secret)
 			l.secrets[secret] = true
 		default:
@@ -405,20 +433,32 @@ func provide(pf *projectfile.Document, configuration string, units []pfmodel.Dep
 	var added []pfmodel.DeployUnit
 	for i := range units {
 		for j, n := range units[i].Needs {
-			coords := providers.str(n.Is)
-			genlog.Debug("compose: provider", "configuration", configuration, "unit", units[i].Name, "need", n.Name, "is", n.Is, "provider", coords)
+			key := n.Speaks
+			if providers.str(key) == "" {
+				key = n.Is
+			}
+			coords := providers.str(key)
+			genlog.Debug("compose: provider", "configuration", configuration, "unit", units[i].Name, "need", n.Name, "is", n.Is, "speaks", n.Speaks, "key", key, "provider", coords)
 			if coords == "" {
 				continue
 			}
-			if !named[n.Is] {
-				u, err := pfmodel.ForeignDeployUnit(pf, n.Is, coords)
+			at := fmt.Sprintf("%s.%s.providers.%s", pfmodel.BridgeExtensionNS+"."+optionsKey, configuration, key)
+			f, err := pfmodel.ResolveForeign(pf, coords)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", at, err)
+			}
+			if !pfmodel.Fits(f.Artifact, n) {
+				return nil, fmt.Errorf("%s: %s provides no %s speaking %q for need %s.%s", at, coords, n.Is, n.Speaks, units[i].Name, n.Name)
+			}
+			if !named[key] {
+				u, err := pfmodel.ForeignDeployUnit(pf, key, coords)
 				if err != nil {
-					return nil, fmt.Errorf("%s.%s.providers.%s: %w", pfmodel.BridgeExtensionNS+"."+optionsKey, configuration, n.Is, err)
+					return nil, fmt.Errorf("%s: %w", at, err)
 				}
-				named[n.Is] = true
+				named[key] = true
 				added = append(added, u)
 			}
-			units[i].Needs[j].Is = unitPrefix + n.Is
+			units[i].Needs[j].Is = unitPrefix + key
 		}
 	}
 	return append(units, added...), nil
