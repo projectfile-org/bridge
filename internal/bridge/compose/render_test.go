@@ -356,3 +356,13 @@ func TestRenderOwnOptionBeatsShared(t *testing.T) {
 	assert.Contains(t, body, "networks:\n  default:\n    name: ci-net\n", "a renamed default is created, not external")
 	assert.NotContains(t, body, "external: true")
 }
+
+func TestRenderReadOnlyOption(t *testing.T) {
+	units := map[string]any{unitWeb: unit(nil)}
+	writable := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{"dev": map[string]any{"read-only": false}}}}
+	dev, err := render(doc(units, writable), "dev")
+	require.NoError(t, err)
+	assert.NotContains(t, string(dev), "read_only", "read-only false leaves the root writable")
+	assert.Contains(t, string(dev), "cap_drop: [ALL]", "a writable root keeps the rest of the hardening")
+	assert.Contains(t, renderString(t, doc(units, writable)), "    read_only: true\n", "another configuration stays read-only")
+}

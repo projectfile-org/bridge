@@ -60,6 +60,7 @@ type service struct {
 	ports, networks      []string
 	labels               []pair
 	dependsOn            []pair
+	writable             bool
 }
 
 type volume struct {
@@ -443,7 +444,10 @@ func writeService(b *strings.Builder, s service) {
 	if s.containerName != "" {
 		fmt.Fprintf(b, "    container_name: %s\n", s.containerName)
 	}
-	fmt.Fprintf(b, "    restart: %q\n    read_only: true\n", s.restart)
+	fmt.Fprintf(b, "    restart: %q\n", s.restart)
+	if !s.writable {
+		b.WriteString("    read_only: true\n")
+	}
 	writeList(b, "command", quoted(s.command))
 	b.WriteString("    cap_drop: [ALL]\n    security_opt: [no-new-privileges:true]\n")
 	writeList(b, "cap_add", s.capAdd)
