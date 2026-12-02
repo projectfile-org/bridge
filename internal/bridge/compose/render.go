@@ -25,15 +25,17 @@ const (
 	routePort    = "port"
 	routeNone    = "none"
 	// secretsDir is where m6e secrets-provision writes `a.b.c` as `a/b/c`, seen from `.compose/`.
-	secretsDir   = "../.secrets/"
-	unitPrefix   = "unit:"
-	labelPrefix  = deployNS + "."
-	shapeOnce    = "once"
-	audienceAll  = "everyone"
-	audienceOps  = "operators"
-	audienceUnit = "units"
-	audiencePeer = "peers"
-	yes          = "true"
+	secretsDir = "../.secrets/"
+	unitPrefix = "unit:"
+	// addressPrefix marks a need a provider binds to a running server rather than a started unit.
+	addressPrefix = "address:"
+	labelPrefix   = deployNS + "."
+	shapeOnce     = "once"
+	audienceAll   = "everyone"
+	audienceOps   = "operators"
+	audienceUnit  = "units"
+	audiencePeer  = "peers"
+	yes           = "true"
 )
 
 // powers maps each `trust.requires` word to the compose grant it needs.
@@ -372,6 +374,10 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 	for _, n := range needs {
 		target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
 		genlog.Debug("compose: need", "unit", s.name, "need", n.Name, "is", n.Is, "fills", len(n.Fills))
+		if address, ok := strings.CutPrefix(n.Is, addressPrefix); ok {
+			l.address(at+".needs."+n.Name, address, n.Fills, literal)
+			continue
+		}
 		if !isUnit {
 			continue
 		}
@@ -396,14 +402,39 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 			s.environment = append(s.environment, pair{set.Env, value})
 		case set.Secret:
 			secret := strings.ToLower(strings.ReplaceAll(set.Env, "_", "."))
+			source := secret
 			if from, ok := shared[name]; ok {
-				secret = from
+				source = from
 			}
-			s.secrets = append(s.secrets, secret)
-			l.secrets[secret] = true
+			s.secrets = append(s.secrets, secretMount(source, secret))
+			l.secrets[source] = true
 		default:
 			s.environment = append(s.environment, pair{set.Env, ""})
 		}
+	}
+}
+
+// secretMount is the short form when the file keeps its name, else the long form mounting source under the consumer's own name.
+func secretMount(source, target string) string {
+	if source == target {
+		return source
+	}
+	return "source: " + source + "\n        target: " + target
+}
+
+// address fills the host and port parts of a need bound to a running server's `host[:port]`.
+func (l *lowering) address(at, address string, fills, literal map[string]string) {
+	host, port, hasPort := strings.Cut(address, ":")
+	genlog.Debug("compose: need bound to an address", "need", at, "host", host, "port", port)
+	if setting, ok := fills["host"]; ok {
+		literal[setting] = host
+	}
+	setting, ok := fills["port"]
+	switch {
+	case ok && hasPort:
+		literal[setting] = port
+	case ok:
+		l.fail("%s.fills.port: compose needs a port in the bound address %q", at, address)
 	}
 }
 
@@ -424,7 +455,7 @@ func (l *lowering) condition(target string) string {
 	return "service_started"
 }
 
-// provide adds a unit for every capability a provider meets and points each such need at it.
+// provide adds a unit for every capability a provider meets and points each such need at it, or at the address a provider names.
 func provide(pf *projectfile.Document, configuration string, units []pfmodel.DeployUnit, providers options) ([]pfmodel.DeployUnit, error) {
 	named := map[string]bool{}
 	for _, u := range units {
@@ -440,6 +471,10 @@ func provide(pf *projectfile.Document, configuration string, units []pfmodel.Dep
 			coords := providers.str(key)
 			genlog.Debug("compose: provider", "configuration", configuration, "unit", units[i].Name, "need", n.Name, "is", n.Is, "speaks", n.Speaks, "key", key, "provider", coords)
 			if coords == "" {
+				continue
+			}
+			if !pfmodel.IsCoordinates(coords) {
+				units[i].Needs[j].Is = addressPrefix + coords
 				continue
 			}
 			at := fmt.Sprintf("%s.%s.providers.%s", pfmodel.BridgeExtensionNS+"."+optionsKey, configuration, key)

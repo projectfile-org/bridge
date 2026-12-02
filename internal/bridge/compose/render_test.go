@@ -472,8 +472,27 @@ func TestRenderProviderByProtocolSharesTheSecret(t *testing.T) {
 	body := renderString(t, ownerDoc(t, typedOwner, units, map[string]any{keyProvider: map[string]any{protoPG: dbCoords}}))
 	assert.Contains(t, body, "\n  postgresql:\n", "the provider unit is named after the protocol key")
 	assert.Contains(t, body, "APP_DB_HOST: \"postgresql\"", "a host fill names the provider unit")
-	assert.Contains(t, after(t, body, "  web:\n"), "      - o9s.postgresql.password\n", "the consumer reads the provider's own secret")
-	assert.NotContains(t, body, "app.db.password", "no second secret is minted for the same password")
+	assert.Contains(t, after(t, body, "  web:\n"), "      - source: o9s.postgresql.password\n        target: app.db.password\n", "the consumer reads the provider's secret under its own name")
+	assert.NotContains(t, body, "\n  app.db.password:\n", "no second secret is minted for the same password")
+}
+
+func TestRenderProviderBindsAnAddress(t *testing.T) {
+	bind := map[string]any{keyProvider: map[string]any{capDatabase: "db.example.test:5433"}}
+	need := map[string]any{"is": capDatabase, keyFills: map[string]any{keyHost: keyHost}}
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
+	body := renderString(t, foreignDoc(t, units, bind))
+	assert.Contains(t, body, "APP_DB_HOST: \"db.example.test\"", "the host part fills the host setting")
+	assert.NotContains(t, body, "depends_on", "a running server starts no unit")
+	assert.NotContains(t, body, "image: ${O9S_POSTGRESQL_IMAGE}", "an address binding starts no provider image")
+	need[keyFills] = map[string]any{"port": keyHost}
+	assert.Contains(t, renderString(t, foreignDoc(t, units, bind)), "APP_DB_HOST: \"5433\"", "the port part fills the setting it names")
+}
+
+func TestRenderProviderAddressWithoutPort(t *testing.T) {
+	need := map[string]any{"is": capDatabase, keyFills: map[string]any{"port": keyHost}}
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
+	_, err := render(foreignDoc(t, units, map[string]any{keyProvider: map[string]any{capDatabase: "db.example.test"}}), testConfig)
+	require.ErrorContains(t, err, `needs.store.fills.port: compose needs a port in the bound address "db.example.test"`)
 }
 
 func TestRenderProviderFallsBackToTheCapability(t *testing.T) {
