@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	routerCoords = "me.dbuho.f5m/i2p"
-	routerOwner  = `identity: {namespace: me.dbuho.f5m, name: i2p}
+	routerCoords   = "me.dbuho.f5m/i2p"
+	keyProjectfile = "projectfile"
+	routerOwner    = `identity: {namespace: me.dbuho.f5m, name: i2p}
 org.projectfile.artifacts:
   i2p: {kind: service, ports: [{name: console, port: 7657}]}
   image: {kind: image}
@@ -51,7 +52,7 @@ func serveOwner(t *testing.T, docs map[string]string) string {
 // consumer declares one images entry and one deploy default.
 func consumer(url string, units map[string]any) *projectfile.Document {
 	return &projectfile.Document{Extensions: map[string]any{
-		pfmodel.ImagesNS:          map[string]any{"F5M_I2P_IMAGE": map[string]any{"org": "f5m", keyName: "i2p", "coordinates": routerCoords, "projectfile": url}},
+		pfmodel.ImagesNS:          map[string]any{"F5M_I2P_IMAGE": map[string]any{"org": "f5m", keyName: "i2p", "coordinates": routerCoords, keyProjectfile: url}},
 		pfmodel.DeployExtensionNS: map[string]any{pfmodel.DeployDefault: units},
 	}}
 }
@@ -67,6 +68,20 @@ func TestResolveForeignPicksTheServiceArtifact(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "F5M_I2P_IMAGE", f.Image)
 	assert.Equal(t, "i2p", f.Artifact.Key, "a service artifact wins over an image one")
+}
+
+func TestResolveForeignExpandsTheEntryParts(t *testing.T) {
+	base := serveOwner(t, map[string]string{"/f5m/i2p.yaml": routerOwner})
+	doc := &projectfile.Document{Extensions: map[string]any{
+		"org.projectfile.forge": map[string]any{keyProjectfile: base + "/${path}.yaml"},
+		pfmodel.ImagesNS: map[string]any{"F5M_I2P_IMAGE": map[string]any{
+			"org": "f5m", keyName: "i2p", "path": "${org}/${name}",
+			"coordinates": "me.dbuho.${org}/${name}", keyProjectfile: "${org.projectfile.forge.projectfile}",
+		}},
+	}}
+	f, err := pfmodel.ResolveForeign(doc, routerCoords)
+	require.NoError(t, err)
+	assert.Equal(t, "F5M_I2P_IMAGE", f.Image, "derived coordinates match the unit's runs")
 }
 
 func TestGetDeployUnitsInheritsTheOwnerUnit(t *testing.T) {

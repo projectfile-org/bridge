@@ -43,11 +43,12 @@ func ResolveForeign(doc *projectfile.Document, coords string) (Foreign, error) {
 		return Foreign{}, err
 	}
 	for _, name := range sortedMapKeys(images) {
-		entry, _ := images[name].(map[string]any)
-		if strVal(entry, "coordinates") != coords {
+		scope := ImagesNS + "." + name
+		declared, _ := interp.ExpandIn(doc, "${"+scope+".coordinates}", scope)
+		genlog.Debug("foreign unit candidate", "image", name, "coordinates", declared, "wanted", coords)
+		if declared != coords {
 			continue
 		}
-		scope := ImagesNS + "." + name
 		url, ok := interp.ExpandIn(doc, "${"+scope+".projectfile}", scope)
 		genlog.Debug("foreign unit image", "coordinates", coords, "image", name, "projectfile", url, "resolved", ok)
 		if !ok || url == "" {
