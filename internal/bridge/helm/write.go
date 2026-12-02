@@ -19,7 +19,7 @@ import (
 
 const (
 	libraryName       = "projectfile"
-	libraryVersion    = "0.3.0"
+	libraryVersion    = "0.4.0"
 	libraryRepository = "oci://kiota.ch/projectfile/charts"
 	kubeVersion       = ">=1.30.0-0"
 	ciPlaceholder     = "ci-placeholder"
@@ -31,6 +31,8 @@ const (
 	keyParentRefs     = "parentRefs"
 	keyHostnames      = "hostnames"
 	keyType           = "type"
+	keyNeeds          = "needs"
+	keyAddress        = "address"
 )
 
 type libValues struct {
@@ -40,6 +42,7 @@ type libValues struct {
 	Size          string                `yaml:"size"`
 	Ports         []libPort             `yaml:"ports,omitempty"`
 	Env           []libEnv              `yaml:"env,omitempty"`
+	Needs         map[string]libNeed    `yaml:"needs,omitempty"`
 	Secret        *libSecret            `yaml:"secret,omitempty"`
 	Scratch       []libScratch          `yaml:"scratch"`
 	Persistence   map[string]libPersist `yaml:"persistence,omitempty"`
@@ -68,6 +71,14 @@ type libPort struct {
 type libEnv struct {
 	Name  string `yaml:"name"`
 	Value string `yaml:"value"`
+}
+
+// libNeed is a backing service the operator runs: its address is owed at install, fills maps host and port to env names.
+type libNeed struct {
+	Is      string            `yaml:"is"`
+	Speaks  string            `yaml:"speaks,omitempty"`
+	Address string            `yaml:"address"`
+	Fills   map[string]string `yaml:"fills,omitempty"`
 }
 
 type libSecret struct {
@@ -237,6 +248,13 @@ func ciValues(c chart) map[string]any {
 		}
 		v[keySecret] = map[string]any{keyData: data}
 	}
+	needs := map[string]any{}
+	for name := range c.values.Needs {
+		needs[name] = map[string]any{keyAddress: name + ".example.test:1"}
+	}
+	if len(needs) > 0 {
+		v[keyNeeds] = needs
+	}
 	routes := map[string]any{}
 	for name, r := range c.values.Routes {
 		entry := map[string]any{}
@@ -279,6 +297,14 @@ func schema(c chart) []byte {
 		}}
 		required = append(required, keySecret)
 	}
+	needs := map[string]any{}
+	for name := range c.values.Needs {
+		needs[name] = object([]string{keyAddress}, map[string]any{keyAddress: map[string]any{keyType: "string", "minLength": 1}})
+	}
+	if len(needs) > 0 {
+		props[keyNeeds] = object(deployunit.SortedKeys(needs), needs)
+		required = append(required, keyNeeds)
+	}
 	routes := map[string]any{}
 	for name, r := range c.values.Routes {
 		if owed := r.owed(); len(owed) > 0 {
@@ -307,6 +333,15 @@ func readme(pf *projectfile.Document, c chart) []byte {
 	owed := len(c.secrets)
 	for _, key := range c.secrets {
 		fmt.Fprintf(&b, "- `projectfile.secret.data.%s`, or one Secret for every key named in `projectfile.secret.existing`.\n", key)
+	}
+	for _, name := range deployunit.SortedKeys(c.values.Needs) {
+		owed++
+		n := c.values.Needs[name]
+		what := n.Is
+		if n.Speaks != "" {
+			what += " speaking " + n.Speaks
+		}
+		fmt.Fprintf(&b, "- `projectfile.needs.%s.address`, the `host[:port]` of a %s you run.\n", name, what)
 	}
 	for _, name := range deployunit.SortedKeys(c.values.Routes) {
 		for _, key := range c.values.Routes[name].owed() {

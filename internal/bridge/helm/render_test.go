@@ -23,35 +23,38 @@ import (
 )
 
 const (
-	keyName    = "name"
-	keyShape   = "shape"
-	keyRuns    = "runs"
-	keyOffers  = "offers"
-	keyNeeds   = "needs"
-	keyPort    = "port"
-	keyHost    = "host"
-	artApp     = "app"
-	unitWeb    = "web"
-	portHTTP   = "http"
-	offerSite  = "site"
-	domainExpr = "${domain}"
-	webValues  = ".helm/app/values.yaml"
-	webSchema  = ".helm/app/values.schema.json"
-	webCI      = ".helm/app/ci/test-values.yaml"
-	webChart   = ".helm/app/Chart.yaml"
-	keyTag     = "tag"
-	keySize    = "size"
-	keyCommand = "command"
-	chartGone  = "gone"
-	keyChanged = "changed"
-	keyList    = "list"
-	keyNested  = "nested"
+	keyName     = "name"
+	keyShape    = "shape"
+	keyRuns     = "runs"
+	keyOffers   = "offers"
+	keyPort     = "port"
+	keyHost     = "host"
+	artApp      = "app"
+	unitWeb     = "web"
+	portHTTP    = "http"
+	offerSite   = "site"
+	domainExpr  = "${domain}"
+	webValues   = ".helm/app/values.yaml"
+	webSchema   = ".helm/app/values.schema.json"
+	webCI       = ".helm/app/ci/test-values.yaml"
+	webChart    = ".helm/app/Chart.yaml"
+	keyTag      = "tag"
+	keySize     = "size"
+	keyCommand  = "command"
+	chartGone   = "gone"
+	keyChanged  = "changed"
+	keyList     = "list"
+	keyNested   = "nested"
+	keyEnv      = "env"
+	keyFills    = "fills"
+	keyPassword = "password"
+	needStore   = "store"
 )
 
 // doc builds a document at version 1.2.3 with one `app` artifact (an http port, a udp port, a secret password setting) and the given units.
 func doc(units map[string]any, settings map[string]any) *projectfile.Document {
 	if settings == nil {
-		settings = map[string]any{"password": map[string]any{"env": "APP_DB_PASSWORD", "secret": true}}
+		settings = map[string]any{keyPassword: map[string]any{keyEnv: "APP_DB_PASSWORD", "secret": true}}
 	}
 	exts := map[string]any{
 		pfmodel.SinksExtensionNS: map[string]any{"r": map[string]any{"ref": "registry.test:5000/${path}:${tag}", "role": "primary"}},
@@ -226,10 +229,10 @@ func TestRenderRefusedOffers(t *testing.T) {
 }
 
 func TestRenderUnitNeeds(t *testing.T) {
-	settings := map[string]any{keyHost: map[string]any{"env": "APP_DB_HOST"}}
+	settings := map[string]any{keyHost: map[string]any{keyEnv: "APP_DB_HOST"}}
 	units := map[string]any{
 		"db":    unit(nil),
-		unitWeb: unit(map[string]any{keyNeeds: map[string]any{"store": map[string]any{"is": "unit:db", "fills": map[string]any{keyHost: keyHost}}}}),
+		unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: map[string]any{"is": "unit:db", keyFills: map[string]any{keyHost: keyHost}}}}),
 	}
 	_, err := render(doc(units, settings))
 	require.Error(t, err, "db leaves its host setting to the operator")
@@ -239,6 +242,29 @@ func TestRenderUnitNeeds(t *testing.T) {
 	assert.Contains(t, values, "  env:\n    - name: APP_DB_HOST\n      value: db\n")
 	assert.Contains(t, values, "  podLabels:\n    db-client: \"true\"\n")
 	assert.NotContains(t, values, "secret:")
+}
+
+func TestRenderNeedOwesAnAddress(t *testing.T) {
+	settings := map[string]any{
+		keyHost:     map[string]any{keyEnv: "APP_DB_HOST"},
+		keyPort:     map[string]any{keyEnv: "APP_DB_PORT"},
+		keyPassword: map[string]any{keyEnv: "APP_DB_PASSWORD", "secret": true},
+	}
+	fills := map[string]any{keyHost: keyHost, keyPort: keyPort, keyPassword: keyPassword}
+	need := map[string]any{"is": "relational-database", "speaks": "postgresql", keyFills: fills}
+	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))
+	assert.Contains(t, files[webValues], "  needs:\n    store:\n      is: relational-database\n      speaks: postgresql\n      address: \"\"\n      fills:\n        host: APP_DB_HOST\n        port: APP_DB_PORT\n")
+	assert.NotContains(t, files[webValues], "env:", "host and port come from the owed address, not a literal")
+	assert.Contains(t, files[webValues], "      - app.db.password\n", "the password stays a secret the operator supplies")
+	assert.Contains(t, files[webCI], "    store:\n      address: store.example.test:1\n")
+	assert.Contains(t, files[webSchema], `"required": [`+"\n"+`                "address"`)
+	assert.Contains(t, files[".helm/app/README.md"], "- `projectfile.needs.store.address`, the `host[:port]` of a relational-database speaking postgresql you run.\n")
+}
+
+func TestRenderNeedWithoutAddressPartsOwesNoAddress(t *testing.T) {
+	need := map[string]any{"is": "relational-database", keyFills: map[string]any{keyPassword: keyPassword}}
+	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, nil))[webValues]
+	assert.NotContains(t, values, "needs:", "a need filling only a secret owes no address")
 }
 
 func TestRenderChartName(t *testing.T) {
@@ -252,7 +278,7 @@ func TestRenderChartName(t *testing.T) {
 }
 
 func TestRenderRefusesKnownValueIntoSecret(t *testing.T) {
-	needs := map[string]any{"store": map[string]any{"is": "unit:db", "fills": map[string]any{keyHost: "password"}}}
+	needs := map[string]any{needStore: map[string]any{"is": "unit:db", keyFills: map[string]any{keyHost: keyPassword}}}
 	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: needs})}, nil), "org.projectfile.deploy.default.web.needs: helm cannot write the known value")
 }
 

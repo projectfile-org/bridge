@@ -22,7 +22,9 @@ const (
 	audienceOps  = "operators"
 	audienceUnit = "units"
 	worthNone    = "disposable"
-	yes          = "true"
+	// addressed marks a setting the library fills from a need's owed address.
+	addressed = "\x00address"
+	yes       = "true"
 )
 
 // shapes are the deploy shapes the library chart runs as they are named.
@@ -380,6 +382,7 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 		target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
 		genlog.Debug("helm: need", "unit", c.unit, "need", n.Name, "is", n.Is, "fills", len(n.Fills))
 		if !isUnit {
+			l.owedAddress(v, artifact, n, literal)
 			continue
 		}
 		if v.PodLabels == nil {
@@ -393,8 +396,9 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 	for _, name := range deployunit.SortedKeys(artifact.Settings) {
 		set := artifact.Settings[name]
 		value, known := literal[name]
-		genlog.Debug("helm: setting", "unit", c.unit, "setting", name, "env", set.Env, "secret", set.Secret, "known", known)
+		genlog.Debug("helm: setting", "unit", c.unit, "setting", name, "env", set.Env, "secret", set.Secret, "known", known, "addressed", value == addressed)
 		switch {
+		case known && value == addressed:
 		case set.Env == "":
 			l.fail("%s: helm needs an env name for setting %q of artifact %q", at, name, artifact.Key)
 		case known && set.Secret:
@@ -410,6 +414,28 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 	if len(c.secrets) > 0 {
 		v.Secret = &libSecret{Required: c.secrets}
 	}
+}
+
+// owedAddress turns a need filling a plain host or port setting into a library need whose address the operator owes.
+func (l *lowering) owedAddress(v *libValues, artifact pfmodel.Artifact, n pfmodel.DeployNeed, literal map[string]string) {
+	fills := map[string]string{}
+	for _, part := range []string{"host", "port"} {
+		setting, ok := n.Fills[part]
+		set, declared := artifact.Settings[setting]
+		genlog.Debug("helm: need address part", "need", n.Name, "part", part, "setting", setting, "declared", declared, "secret", set.Secret)
+		if !ok || !declared || set.Secret || set.Env == "" {
+			continue
+		}
+		fills[part] = set.Env
+		literal[setting] = addressed
+	}
+	if len(fills) == 0 {
+		return
+	}
+	if v.Needs == nil {
+		v.Needs = map[string]libNeed{}
+	}
+	v.Needs[n.Name] = libNeed{Is: n.Is, Speaks: n.Speaks, Fills: fills}
 }
 
 // mebibytes spells a MiB count the way Kubernetes reads it: whole GiB as `Gi`, else `Mi`.
