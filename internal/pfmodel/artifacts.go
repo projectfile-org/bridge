@@ -120,26 +120,31 @@ func GetArtifacts(doc *projectfile.Document) ([]Artifact, error) {
 		if !ok {
 			continue
 		}
-		out = append(out, Artifact{
-			Key:             name,
-			Kind:            strVal(em, "kind"),
-			Summary:         extractLocalizedVal(em, "summary"),
-			SummaryByLang:   extractLocalizedMap(em, "summary"),
-			Path:            strVal(em, "path"),
-			URL:             strVal(em, "url"),
-			Ref:             strVal(em, "ref"),
-			Command:         strVal(em, "command"),
-			Name:            strVal(em, "name"),
-			Registry:        strVal(em, "registry"),
-			Module:          strVal(em, "module"),
-			Version:         strVal(em, "version"),
-			Ports:           parseArtifactPorts(em),
-			Settings:        parseArtifactSettings(em),
-			Architecture:    strListVal(em, "architecture"),
-			OperatingSystem: strListVal(em, "operating-system"),
-		})
+		out = append(out, parseArtifact(name, em))
 	}
 	return out, nil
+}
+
+// parseArtifact reads one artifact's fields from its map.
+func parseArtifact(name string, em map[string]any) Artifact {
+	return Artifact{
+		Key:             name,
+		Kind:            strVal(em, "kind"),
+		Summary:         extractLocalizedVal(em, "summary"),
+		SummaryByLang:   extractLocalizedMap(em, "summary"),
+		Path:            strVal(em, "path"),
+		URL:             strVal(em, "url"),
+		Ref:             strVal(em, "ref"),
+		Command:         strVal(em, "command"),
+		Name:            strVal(em, "name"),
+		Registry:        strVal(em, "registry"),
+		Module:          strVal(em, "module"),
+		Version:         strVal(em, "version"),
+		Ports:           parseArtifactPorts(em),
+		Settings:        parseArtifactSettings(em),
+		Architecture:    strListVal(em, "architecture"),
+		OperatingSystem: strListVal(em, "operating-system"),
+	}
 }
 
 // ArtifactsOfKind filters artifacts by kind, preserving order. The Go-side twin

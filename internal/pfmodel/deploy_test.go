@@ -26,6 +26,11 @@ const (
 	keyKind        = "kind"
 	keySize        = "size"
 	shapeSingleton = "singleton"
+	keyEnv         = "env"
+	keyCoordinates = "coordinates"
+	capCache       = "key-value-cache"
+	protoResp      = "resp"
+	keyPassword    = "password"
 )
 
 func TestGetDeployUnits(t *testing.T) {
@@ -135,13 +140,13 @@ func TestReadinessOverride(t *testing.T) {
 func TestArtifactSettingsAndSpeaks(t *testing.T) {
 	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.ArtifactsExtensionNS: map[string]any{"s": map[string]any{
 		keyKind:    "service",
-		"ports":    []any{map[string]any{"port": 6379, "speaks": "resp"}},
-		"settings": map[string]any{"password": map[string]any{"env": "P", "secret": true}, "user": map[string]any{"env": "N"}},
+		"ports":    []any{map[string]any{"port": 6379, "speaks": protoResp}},
+		"settings": map[string]any{keyPassword: map[string]any{keyEnv: "P", "secret": true}, "user": map[string]any{keyEnv: "N"}},
 	}}}}
 	arts, err := pfmodel.GetArtifacts(doc)
 	require.NoError(t, err)
-	assert.Equal(t, "resp", arts[0].Ports[0].Speaks)
-	assert.Equal(t, map[string]pfmodel.ArtifactSetting{"password": {Env: "P", Secret: true}, "user": {Env: "N"}}, arts[0].Settings)
+	assert.Equal(t, protoResp, arts[0].Ports[0].Speaks)
+	assert.Equal(t, map[string]pfmodel.ArtifactSetting{keyPassword: {Env: "P", Secret: true}, "user": {Env: "N"}}, arts[0].Settings)
 }
 
 func TestStopGrace(t *testing.T) {

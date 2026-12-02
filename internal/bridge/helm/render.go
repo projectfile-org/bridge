@@ -236,6 +236,9 @@ func (l *lowering) owner(runs string) (*projectfile.Document, pfmodel.Artifact, 
 	if err != nil {
 		return nil, f.Artifact, libImage{}, err
 	}
+	if f.Owner == nil {
+		return nil, f.Artifact, libImage{}, fmt.Errorf("helm runs %q only from its owner document; bind a backing service by address instead", runs)
+	}
 	image := libImage{Repository: repository(deployunit.PrimaryRef(f.Owner)), Tag: releaseTag(f.Owner)}
 	genlog.Debug("helm: foreign artifact", "runs", runs, "artifact", f.Artifact.Key, "repository", image.Repository, "tag", image.Tag)
 	return f.Owner, f.Artifact, image, nil

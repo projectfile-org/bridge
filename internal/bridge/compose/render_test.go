@@ -44,6 +44,8 @@ const (
 	netEdge     = "edge"
 	keyPublic   = "public"
 	keyNetwork  = "network"
+	keyEnv      = "env"
+	keyKeeps    = "keeps"
 	keyFills    = "fills"
 	capDatabase = "relational-database"
 	needStore   = "store"
@@ -65,8 +67,8 @@ func doc(units map[string]any, extra map[string]any) *projectfile.Document {
 				map[string]any{keyPort: 51820, keyName: "wg", "protocol": "udp"},
 			},
 			"settings": map[string]any{
-				keyPassword: map[string]any{"env": "APP_DB_PASSWORD", "secret": true},
-				keyHost:     map[string]any{"env": "APP_DB_HOST"},
+				keyPassword: map[string]any{keyEnv: "APP_DB_PASSWORD", "secret": true},
+				keyHost:     map[string]any{keyEnv: "APP_DB_HOST"},
 			},
 		}},
 		pfmodel.DeployExtensionNS: map[string]any{pfmodel.DeployDefault: units, testConfig: nil},
@@ -173,7 +175,7 @@ func TestRenderKeeps(t *testing.T) {
 		"scratch": map[string]any{"at": "/app/scratch", keyWorth: "disposable"},
 		"logs":    map[string]any{"at": "/app/logs", "backup": map[string]any{"lose-at-most": "P1D", "keep": "P30D", "elsewhere": true}},
 	}
-	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{"keeps": keeps})}, nil))
+	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyKeeps: keeps})}, nil))
 	assert.Contains(t, body, "- web-db:/app/db\n      - web-logs:/app/logs\n      - /app/scratch\n")
 	assert.Contains(t, body, "  web-db:\n    labels:\n      org.projectfile.deploy.worth: \"irreplaceable\"\n")
 	assert.Contains(t, body, "org.projectfile.deploy.backup.elsewhere: \"true\"\n      org.projectfile.deploy.backup.keep: \"P30D\"\n      org.projectfile.deploy.backup.lose-at-most: \"P1D\"")
@@ -233,7 +235,7 @@ func TestRenderPassesComposeConfig(t *testing.T) {
 	}
 	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": domainExpr}}
 	keeps := map[string]any{"db": map[string]any{"at": "/app/db", keyWorth: "rebuildable"}}
-	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers, "keeps": keeps})}, nil))
+	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers, keyKeeps: keeps})}, nil))
 	dir := t.TempDir()
 	file := filepath.Join(dir, "example.yaml")
 	require.NoError(t, os.WriteFile(file, []byte(body), 0o600))
@@ -476,6 +478,30 @@ func TestRenderProviderByProtocolSharesTheSecret(t *testing.T) {
 	assert.NotContains(t, body, "\n  app.db.password:\n", "no second secret is minted for the same password")
 }
 
+func TestRenderProviderFromItsImagesEntry(t *testing.T) {
+	need := map[string]any{"is": capDatabase, keySpeaks: protoPG, keyFills: map[string]any{keyHost: keyHost, keyPassword: keyPassword}}
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
+	entry := map[string]any{
+		"coordinates": dbCoords, "name": "postgresql",
+		"artifact": map[string]any{
+			"ports":    []any{map[string]any{"name": "sql", keyPort: 5432, keySpeaks: protoPG, "provides": []any{capDatabase}}},
+			"settings": map[string]any{keyPassword: map[string]any{keyEnv: "O9S_POSTGRESQL_PASSWORD", "secret": true}},
+		},
+		"unit": map[string]any{"shape": "singleton", keyKeeps: map[string]any{"data": map[string]any{"at": "/app/data/db", "worth": "irreplaceable"}}},
+	}
+	extra := map[string]any{
+		pfmodel.ImagesNS:          map[string]any{"O9S_POSTGRESQL_IMAGE": entry},
+		pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{testConfig: map[string]any{keyProvider: map[string]any{protoPG: dbCoords}}}},
+	}
+	body := renderString(t, doc(units, extra))
+	provider, _, _ := strings.Cut(after(t, body, "  postgresql:\n"), "  web:\n")
+	assert.Contains(t, provider, "image: ${O9S_POSTGRESQL_IMAGE}")
+	assert.Contains(t, provider, "postgresql-data:/app/data/db", "keeps come from the entry's unit")
+	assert.NotContains(t, provider, `test: ["CMD"`, "health is the image's own HEALTHCHECK")
+	assert.Contains(t, body, "      postgresql:\n        condition: service_healthy\n", "a dependent waits for the image's health")
+	assert.Contains(t, after(t, body, "  web:\n"), "      - source: o9s.postgresql.password\n        target: app.db.password\n")
+}
+
 func TestRenderProviderBindsAnAddress(t *testing.T) {
 	bind := map[string]any{keyProvider: map[string]any{capDatabase: "db.example.test:5433"}}
 	need := map[string]any{"is": capDatabase, keyFills: map[string]any{keyHost: keyHost}}
@@ -484,12 +510,12 @@ func TestRenderProviderBindsAnAddress(t *testing.T) {
 	assert.Contains(t, body, "APP_DB_HOST: \"db.example.test\"", "the host part fills the host setting")
 	assert.NotContains(t, body, "depends_on", "a running server starts no unit")
 	assert.NotContains(t, body, "image: ${O9S_POSTGRESQL_IMAGE}", "an address binding starts no provider image")
-	need[keyFills] = map[string]any{"port": keyHost}
+	need[keyFills] = map[string]any{keyPort: keyHost}
 	assert.Contains(t, renderString(t, foreignDoc(t, units, bind)), "APP_DB_HOST: \"5433\"", "the port part fills the setting it names")
 }
 
 func TestRenderProviderAddressWithoutPort(t *testing.T) {
-	need := map[string]any{"is": capDatabase, keyFills: map[string]any{"port": keyHost}}
+	need := map[string]any{"is": capDatabase, keyFills: map[string]any{keyPort: keyHost}}
 	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
 	_, err := render(foreignDoc(t, units, map[string]any{keyProvider: map[string]any{capDatabase: "db.example.test"}}), testConfig)
 	require.ErrorContains(t, err, `needs.store.fills.port: compose needs a port in the bound address "db.example.test"`)

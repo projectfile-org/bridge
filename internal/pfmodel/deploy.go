@@ -206,6 +206,9 @@ func StopGrace(doc *projectfile.Document, artifact string) (time.Duration, error
 
 // signal reads one health signal for an artifact: its override, else the project-level one.
 func signal(doc *projectfile.Document, artifact, key string) (HealthCheck, error) {
+	if doc == nil {
+		return nil, nil
+	}
 	m, present, err := lookupNS(doc, HealthExtensionNS)
 	if err != nil || !present {
 		return nil, err

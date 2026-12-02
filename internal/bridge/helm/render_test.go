@@ -462,6 +462,12 @@ org.projectfile.health:
   readiness: {command: [router-ready]}
 `
 
+func TestRenderForeignUnitFromAnImagesEntryIsRefused(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil), "cache": map[string]any{keyRuns: "me.dbuho.o9s/valkey"}}, nil)
+	pf.Extensions[pfmodel.ImagesNS] = map[string]any{"O9S_VALKEY_IMAGE": map[string]any{"coordinates": "me.dbuho.o9s/valkey", "name": "valkey", "artifact": map[string]any{"kind": "service"}}}
+	renderErr(t, pf, `helm runs "me.dbuho.o9s/valkey" only from its owner document`)
+}
+
 func TestRenderForeignUnitChart(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(routerOwner)) }))

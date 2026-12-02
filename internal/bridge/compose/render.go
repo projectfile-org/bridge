@@ -448,6 +448,10 @@ func (l *lowering) condition(target string) string {
 		return "service_completed_successfully"
 	}
 	if doc, artifact, _, err := l.owner(u.Runs); err == nil {
+		genlog.Debug("compose: dependency condition", "target", target, "owner-document", doc != nil)
+		if doc == nil {
+			return "service_healthy"
+		}
 		if check, _ := pfmodel.Combined(doc, artifact.Key); len(check) > 0 {
 			return "service_healthy"
 		}
