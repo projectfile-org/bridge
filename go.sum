@@ -85,3 +85,5 @@ golang.org/x/text v0.41.0/go.mod h1:jvf1O8ajNzZqhSrQBPbutR/EB83Cc0CFrezNQIwbb5M=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
 kiota.ch/projectfile/core/v2 v2.21.0 h1:i9P+xHhois4+4ydc7LhMleU7Se5dHlXAodfYA4DiBHM=
 kiota.ch/projectfile/core/v2 v2.21.0/go.mod h1:uukIfaVOdgz5M7IGc2f6TM879Jb/46oFPkA64/C/RRQ=
+kiota.ch/projectfile/core/v2 v2.22.0 h1:4ULC7ranD8ExiS2y5eRrwrp/GhGmat4E7P345DP3ObM=
+kiota.ch/projectfile/core/v2 v2.22.0/go.mod h1:uukIfaVOdgz5M7IGc2f6TM879Jb/46oFPkA64/C/RRQ=
