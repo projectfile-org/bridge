@@ -10,7 +10,7 @@ projectfile:
   component: bridge
   image:
     repository: docker.io/damianbuho/projectfile-bridge
-    tag: 4.6.0
+    tag: 4.7.0
     digest: ""
   shape: singleton
   size: small
