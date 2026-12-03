@@ -507,19 +507,29 @@ func TestRenderOptionalNeedOwesNothing(t *testing.T) {
 		keyPassword: map[string]any{keyEnv: "APP_DB_PASSWORD", "secret": true},
 	}
 	need := map[string]any{"is": "relational-database", "optional": true, keyFills: map[string]any{keyHost: keyHost, keyPassword: keyPassword}}
-	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))[webValues]
-	assert.NotContains(t, values, "needs:", "an optional need requires no address at install")
+	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))
+	values := files[webValues]
+	assert.Contains(t, values, "    store:\n      is: relational-database\n      optional: true\n      address: \"\"\n      fills:\n        host: APP_DB_HOST\n", "an operator may still bind it")
 	assert.NotContains(t, values, "app.db.password", "nor a secret it fills")
+	assert.NotContains(t, files[webCI], "store.example.test", "CI leaves it unbound")
+	var s map[string]any
+	require.NoError(t, json.Unmarshal([]byte(files[webSchema]), &s))
+	assert.NotContains(t, s["required"], keyNeeds, "no address is owed at install")
+	assert.Contains(t, files[".helm/app/README.md"], "optional, unset the workload uses its own store")
 }
 
-func TestRenderNeedProtocolIsThePreferredOne(t *testing.T) {
+func TestRenderNeedProtocolIsTheOperatorsChoice(t *testing.T) {
 	settings := map[string]any{
 		keyHost: map[string]any{keyEnv: "APP_DB_HOST"},
 		"type":  map[string]any{keyEnv: "APP_DB_TYPE"},
 	}
 	protocol := map[string]any{"setting": "type", "as": map[string]any{"postgresql": "postgres"}}
 	need := map[string]any{"is": "relational-database", "speaks": []any{"postgresql", "mysql"}, keyFills: map[string]any{keyHost: keyHost, "protocol": protocol}}
-	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))[webValues]
-	assert.Contains(t, values, "    - name: APP_DB_TYPE\n      value: postgres\n", "the address is expected to speak the first protocol, in its mapped spelling")
-	assert.Contains(t, values, "      speaks: postgresql or mysql\n", "the owed address names every protocol it may speak")
+	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))
+	values := files[webValues]
+	assert.Contains(t, values, "      speaks: postgresql\n      protocols:\n        mysql: mysql\n        postgresql: postgres\n", "the first protocol is the default, each mapped to the app's spelling")
+	assert.Contains(t, values, "        protocol: APP_DB_TYPE\n", "the library writes the chosen one")
+	assert.NotContains(t, values, "value: postgres\n", "no literal pins the protocol")
+	assert.Contains(t, files[webSchema], "\"enum\": [\n                    \"mysql\",\n                    \"postgresql\"\n")
+	assert.Contains(t, files[".helm/app/README.md"], "set `speaks` to one of mysql, postgresql")
 }
