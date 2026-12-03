@@ -467,6 +467,24 @@ func TestRenderProviderDedicatedNeedGetsItsOwnUnit(t *testing.T) {
 	assert.Contains(t, body, "postgresql-queue-data:/app/data/db", "a dedicated unit keeps its own volume")
 }
 
+func TestRenderVolumePrefixPinsEveryNamedVolume(t *testing.T) {
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase}})}
+	options := map[string]any{keyProvider: map[string]any{capDatabase: dbCoords}, "volume-prefix": "${M6E_DEV_VOLUME_PREFIX}"}
+	body := renderString(t, foreignDoc(t, units, options))
+	assert.Contains(t, body, "  postgresql-data:\n    name: ${M6E_DEV_VOLUME_PREFIX}-postgresql-data\n", "a provider's volume takes the prefix")
+	assert.NotContains(t, renderString(t, foreignDoc(t, units, map[string]any{keyProvider: map[string]any{capDatabase: dbCoords}})), "    name: ", "no prefix leaves compose's project naming")
+}
+
+func TestRenderMountsTheArtifactsRequiredSecrets(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
+	artifact := pf.Extensions[pfmodel.ArtifactsExtensionNS].(map[string]any)[artApp].(map[string]any)
+	artifact["secrets"] = []any{"app.admin.password", "app.db.password"}
+	body := renderString(t, pf)
+	assert.Contains(t, body, "      - app.admin.password\n", "a secret no setting carries is still mounted")
+	assert.Contains(t, body, "  app.admin.password:\n    file: ../.secrets/app/admin/password\n", "and declared at the top level")
+	assert.Equal(t, 1, strings.Count(body, "      - app.db.password\n"), "a secret a setting already mounts is not mounted twice")
+}
+
 func TestRenderProviderFailsNamingTheOption(t *testing.T) {
 	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase}})}
 	_, err := render(foreignDoc(t, units, map[string]any{keyProvider: map[string]any{capDatabase: "me.dbuho.o9s/mariadb"}}), testConfig)

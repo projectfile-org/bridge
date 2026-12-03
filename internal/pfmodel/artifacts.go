@@ -69,6 +69,8 @@ type Artifact struct {
 	Ports    []ArtifactPort
 	// Settings are the configuration inputs a running artifact reads, keyed by setting name.
 	Settings map[string]ArtifactSetting
+	// Secrets are the dotted secret names the artifact refuses to start without.
+	Secrets []string
 	// Architecture and OperatingSystem override the project-level platform lists for this artifact alone.
 	Architecture    []string
 	OperatingSystem []string
@@ -142,7 +144,8 @@ func parseArtifact(name string, em map[string]any) Artifact {
 		Version:         strVal(em, "version"),
 		Ports:           parseArtifactPorts(em),
 		Settings:        parseArtifactSettings(em),
-		Architecture:    strListVal(em, "architecture"),
+		Secrets:         strListVal(em, "secrets"),
+		Architecture:   strListVal(em, "architecture"),
 		OperatingSystem: strListVal(em, "operating-system"),
 	}
 }

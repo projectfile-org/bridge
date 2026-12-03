@@ -70,7 +70,9 @@ type service struct {
 }
 
 type volume struct {
-	name   string
+	name string
+	// fixed is the engine-level name the `volume-prefix` option pins, empty to let compose prefix it with the project.
+	fixed  string
 	labels []pair
 }
 
@@ -87,7 +89,9 @@ type lowering struct {
 	artifacts map[string]pfmodel.Artifact
 	volumes   []volume
 	secrets   map[string]bool
-	errs      []error
+	// volumePrefix pins every named volume to `<prefix>-<name>`, empty for compose's project prefix.
+	volumePrefix string
+	errs         []error
 }
 
 // renderAll returns one compose file per configuration but default, nil when the project declares none.
@@ -128,7 +132,7 @@ func render(pf *projectfile.Document, configuration string) ([]byte, error) {
 		return nil, err
 	}
 	opts := optionsFor(pf, configuration)
-	l := &lowering{pf: pf, at: labelPrefix + configuration + ".", route: routeOption(opts), network: opts.str("network"), size: opts.str("size"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]bool{}}
+	l := &lowering{pf: pf, at: labelPrefix + configuration + ".", route: routeOption(opts), network: opts.str("network"), size: opts.str("size"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]bool{}, volumePrefix: opts.str("volume-prefix")}
 	for _, a := range artifacts {
 		l.artifacts[a.Key] = a
 	}
@@ -294,6 +298,10 @@ func (l *lowering) keeps(s *service, at string, keeps []pfmodel.DeployKeep) {
 		}
 		name := s.name + "-" + k.Name
 		v := volume{name: name}
+		if l.volumePrefix != "" {
+			v.fixed = l.volumePrefix + "-" + name
+		}
+		genlog.Debug("compose: named volume", "unit", s.name, "volume", name, "fixed", v.fixed)
 		if k.Worth != "" {
 			v.labels = append(v.labels, pair{labelPrefix + "worth", k.Worth})
 		}
@@ -375,6 +383,7 @@ func appendTraefik(labels []pair, router, name string, port int) []pair {
 func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, needs []pfmodel.DeployNeed) {
 	literal := map[string]string{}
 	shared := map[string]string{}
+	mounted := map[string]bool{}
 	for _, n := range needs {
 		target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
 		genlog.Debug("compose: need", "unit", s.name, "need", n.Name, "is", n.Is, "fills", len(n.Fills))
@@ -423,8 +432,16 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 			}
 			s.secrets = append(s.secrets, secretMount(source, secret))
 			l.secrets[source] = true
+			mounted[secret] = true
 		default:
 			s.environment = append(s.environment, pair{set.Env, ""})
+		}
+	}
+	for _, secret := range artifact.Secrets {
+		genlog.Debug("compose: required secret", "unit", s.name, "secret", secret, "mounted", mounted[secret])
+		if !mounted[secret] {
+			s.secrets = append(s.secrets, secret)
+			l.secrets[secret] = true
 		}
 	}
 }
@@ -628,6 +645,9 @@ func write(pf *projectfile.Document, filename, project string, services []servic
 		b.WriteString("volumes:\n")
 		for _, v := range volumes {
 			fmt.Fprintf(&b, "  %s:\n", v.name)
+			if v.fixed != "" {
+				fmt.Fprintf(&b, "    name: %s\n", v.fixed)
+			}
 			writePairs(&b, "    labels:\n", "      ", v.labels)
 		}
 	}
