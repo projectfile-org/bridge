@@ -7,6 +7,7 @@ package helm
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/genlog"
@@ -420,6 +421,12 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 			c.secrets = append(c.secrets, strings.ToLower(strings.ReplaceAll(set.Env, "_", ".")))
 		default:
 			l.fail("%s: helm cannot take the operator's value for setting %q of artifact %q yet", at, name, artifact.Key)
+		}
+	}
+	for _, secret := range artifact.Secrets {
+		genlog.Debug("helm: required secret", "unit", c.unit, "secret", secret, "listed", slices.Contains(c.secrets, secret))
+		if !slices.Contains(c.secrets, secret) {
+			c.secrets = append(c.secrets, secret)
 		}
 	}
 	if len(c.secrets) > 0 {

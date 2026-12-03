@@ -143,6 +143,16 @@ func TestRenderValues(t *testing.T) {
 	assert.Contains(t, files[webCI], "      app.db.password: ci-placeholder\n")
 }
 
+func TestRenderRequiresListedSecrets(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
+	art := pf.Extensions[pfmodel.ArtifactsExtensionNS].(map[string]any)[artApp].(map[string]any)
+	art["secrets"] = []any{"app.admin.password", "app.db.password"}
+	files := renderFiles(t, pf)
+	assert.Contains(t, files[webValues], "    required:\n      - app.db.password\n      - app.admin.password\n", "a listed secret joins the settings' own")
+	assert.Equal(t, 1, strings.Count(files[webValues], "- app.db.password\n"), "a secret both listed and set is required once")
+	assert.Contains(t, files[webCI], "      app.admin.password: ci-placeholder\n")
+}
+
 func TestRenderSizeEdges(t *testing.T) {
 	absent := renderFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))[webValues]
 	assert.Contains(t, absent, "  size: small\n", "an absent size is the small class")
