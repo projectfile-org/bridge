@@ -105,13 +105,27 @@ func renderFiles(t *testing.T, pf *projectfile.Document) map[string]string {
 	require.NoError(t, err)
 	out := map[string]string{}
 	for k, v := range files {
-		out[k] = trailing.ReplaceAllString(string(v), "")
+		out[k] = plain(string(v))
 	}
 	return out
 }
 
-// trailing matches one provenance comment at the end of a generated line.
-var trailing = regexp.MustCompile(`(?m)  # .*$`)
+// sourceLine matches one provenance comment line above a generated line.
+var sourceLine = regexp.MustCompile(`(?m)^ *# .*\n`)
+
+// plain drops the provenance comments below the banner.
+func plain(body string) string {
+	head, rest, ok := strings.Cut(body, core.Marker)
+	if !ok {
+		return body
+	}
+	return head + core.Marker + sourceLine.ReplaceAllString(rest, "")
+}
+
+// sourced is a generated line under its provenance comment, both at indent.
+func sourced(indent, line, why string) string {
+	return indent + "# " + why + "\n" + indent + line + "\n"
+}
 
 func renderErr(t *testing.T, pf *projectfile.Document, want string) {
 	t.Helper()
@@ -626,41 +640,42 @@ func TestRenderProvenanceNamesEachSource(t *testing.T) {
 	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)["ci"] = map[string]any{unitWeb: map[string]any{keySize: "large"}}
 	files := commentedFiles(t, pf)
 	for _, want := range []string{
-		"    repository: registry.test:5000/o/app  # primary ref of " + pfmodel.SinksExtensionNS + "\n",
-		"  size: small  # default size\n",
-		"    data:  # org.projectfile.deploy.default.web.keeps.data\n",
-		"    readiness:  # org.projectfile.health.readiness\n",
-		"      - app.db.password  # org.projectfile.artifacts.app.settings.password\n",
-		"    - name: tmp  # a quarter of the memory, size small\n",
+		sourced("    ", "repository: registry.test:5000/o/app", "primary ref of "+pfmodel.SinksExtensionNS),
+		sourced("  ", "size: small", "default size"),
+		sourced("    ", "data:", "org.projectfile.deploy.default.web.keeps.data"),
+		sourced("    ", "readiness:", "org.projectfile.health.readiness"),
+		sourced("      ", "- app.db.password", "org.projectfile.artifacts.app.settings.password"),
+		sourced("    ", "- name: tmp", "a quarter of the memory, size small"),
 	} {
 		assert.Contains(t, files[webValues], want)
 	}
 	overlay := files[".helm/app/values/ci.yaml"]
-	assert.Contains(t, overlay, "  size: large  # org.projectfile.deploy.ci.web.size\n", "an overlay names the configuration that changed it")
-	assert.NotContains(t, files[webCI], "  # ", "test values carry no provenance")
+	assert.Contains(t, overlay, sourced("  ", "size: large", "org.projectfile.deploy.ci.web.size"), "an overlay names the configuration that changed it")
+	assert.Equal(t, plain(files[webCI]), files[webCI], "test values carry no provenance")
 }
 
 func TestRenderProvenanceOff(t *testing.T) {
 	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
 	pf.Extensions[pfmodel.BridgeExtensionNS] = map[string]any{"helm": map[string]any{"provenance": false}}
 	for name, body := range commentedFiles(t, pf) {
-		assert.Equal(t, trailing.ReplaceAllString(body, ""), body, "%s: provenance: false writes no trailing comment", name)
+		assert.Equal(t, plain(body), body, "%s: provenance: false writes no comment", name)
 	}
-	assert.Contains(t, commentedFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))[webValues], "  # ", "comments are on by default")
+	on := commentedFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))[webValues]
+	assert.NotEqual(t, plain(on), on, "comments are on by default")
 }
 
 func TestRenderHostPowers(t *testing.T) {
 	trust := map[string]any{"is": "internal", "requires": []any{"privileged", "host-network", "host-pid", "host-filesystem", "container-socket", "fuse-device", "kernel-log"}}
 	values := commentedFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": trust})}, nil))[webValues]
 	for _, want := range []string{
-		"  privileged: true  # trust.requires privileged ← org.projectfile.deploy.default.web.trust\n",
-		"    network: true  # trust.requires host-network",
-		"    pid: true  # trust.requires host-pid",
+		sourced("  ", "privileged: true", "trust.requires privileged ← org.projectfile.deploy.default.web.trust"),
+		"# trust.requires host-network ← org.projectfile.deploy.default.web.trust\n    network: true\n",
+		"# trust.requires host-pid ← org.projectfile.deploy.default.web.trust\n    pid: true\n",
 		"      - path: /\n        mountPath: /rootfs\n",
 		"      - path: /var/run/docker.sock\n        mountPath: /var/run/docker.sock\n        type: Socket\n",
-		"    - SYS_ADMIN  # trust.requires fuse-device",
-		"    - /dev/fuse  # trust.requires fuse-device",
-		"    - /dev/kmsg  # trust.requires kernel-log",
+		"# trust.requires fuse-device ← org.projectfile.deploy.default.web.trust\n    - SYS_ADMIN\n",
+		"# trust.requires fuse-device ← org.projectfile.deploy.default.web.trust\n    - /dev/fuse\n",
+		"# trust.requires kernel-log ← org.projectfile.deploy.default.web.trust\n    - /dev/kmsg\n",
 	} {
 		assert.Contains(t, values, want)
 	}
