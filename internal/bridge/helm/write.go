@@ -19,7 +19,7 @@ import (
 
 const (
 	libraryName       = "projectfile"
-	libraryVersion    = "0.5.0"
+	libraryVersion    = "0.6.0"
 	libraryRepository = "oci://kiota.ch/projectfile/charts"
 	kubeVersion       = ">=1.30.0-0"
 	ciPlaceholder     = "ci-placeholder"
@@ -53,10 +53,33 @@ type libValues struct {
 	GracePeriod   int                   `yaml:"terminationGracePeriodSeconds,omitempty"`
 	Capabilities  []string              `yaml:"capabilities,omitempty"`
 	Devices       []string              `yaml:"devices,omitempty"`
+	Privileged    bool                  `yaml:"privileged,omitempty"`
+	Host          *libHost              `yaml:"host,omitempty"`
 	Public        *libPublic            `yaml:"public,omitempty"`
 	Routes        map[string]libRoute   `yaml:"routes,omitempty"`
 	NetworkPolicy *libNetworkPolicy     `yaml:"networkPolicy,omitempty"`
 	PodLabels     map[string]string     `yaml:"podLabels,omitempty"`
+}
+
+// libHost is the node access a unit asked for: its namespaces and read-only paths.
+type libHost struct {
+	Network bool       `yaml:"network,omitempty"`
+	PID     bool       `yaml:"pid,omitempty"`
+	Mounts  []libMount `yaml:"mounts,omitempty"`
+}
+
+type libMount struct {
+	Path      string `yaml:"path"`
+	MountPath string `yaml:"mountPath"`
+	Type      string `yaml:"type,omitempty"`
+}
+
+// host returns the unit's node access, creating it on first use.
+func (v *libValues) host() *libHost {
+	if v.Host == nil {
+		v.Host = &libHost{}
+	}
+	return v.Host
 }
 
 type libImage struct {

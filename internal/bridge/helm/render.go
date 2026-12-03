@@ -29,16 +29,36 @@ const (
 	// addressed marks a setting the library fills from a need's owed address.
 	addressed = "\x00address"
 	yes       = "true"
+	// wordPrivileged is the trust word and the library value that run a container privileged.
+	wordPrivileged = "privileged"
 )
 
 // shapes are the deploy shapes the library chart runs as they are named.
 var shapes = map[string]bool{"singleton": true, "scalable": true, "per-machine": true, "once": true}
 
 // capabilities maps each `trust.requires` word to the Linux capability it adds.
-var capabilities = map[string]string{"network-admin": "NET_ADMIN"}
+var capabilities = map[string]string{"network-admin": "NET_ADMIN", "fuse-device": "SYS_ADMIN"}
 
 // devices maps each `trust.requires` word to the host character device it mounts.
-var devices = map[string]string{"tun-device": "/dev/net/tun"}
+var devices = map[string]string{"tun-device": "/dev/net/tun", "fuse-device": "/dev/fuse", "kernel-log": "/dev/kmsg"}
+
+// hostPowers maps each `trust.requires` word to the host access it sets in the library values.
+var hostPowers = map[string]func(*libValues){
+	wordPrivileged:     func(v *libValues) { v.Privileged = true },
+	"host-network":     func(v *libValues) { v.host().Network = true },
+	"host-pid":         func(v *libValues) { v.host().PID = true },
+	"host-filesystem":  func(v *libValues) { v.host().Mounts = append(v.host().Mounts, hostFilesystem...) },
+	"container-socket": func(v *libValues) { v.host().Mounts = append(v.host().Mounts, containerSocket) },
+}
+
+// hostNote is the values path each host power is commented on.
+var hostNote = map[string]string{wordPrivileged: wordPrivileged, "host-network": "host.network", "host-pid": "host.pid", "host-filesystem": "host.mounts", "container-socket": "host.mounts"}
+
+// hostFilesystem mounts the node root, proc and sys read-only where node-exporter-style readers look for them.
+var hostFilesystem = []libMount{{"/", "/rootfs", ""}, {"/proc", "/host/proc", ""}, {"/sys", "/host/sys", ""}}
+
+// containerSocket mounts the node's container engine socket read-only.
+var containerSocket = libMount{"/var/run/docker.sock", "/var/run/docker.sock", "Socket"}
 
 // chart is everything one unit lowers to: the library values and what the operator still owes.
 type chart struct {
@@ -356,18 +376,25 @@ func (l *lowering) trust(c *chart, at string, t pfmodel.DeployTrust, from string
 	for _, word := range t.Requires {
 		capability, ok := capabilities[word]
 		device, isDevice := devices[word]
-		genlog.Debug("helm: trust power", "unit", v.Component, "power", word, "capability", ok, "device", device)
+		grant, isHost := hostPowers[word]
+		why := "trust.requires " + word + " ← " + from
+		genlog.Debug("helm: trust power", "unit", v.Component, "power", word, "capability", ok, "device", device, "host", isHost)
 		if isDevice {
 			v.Devices = append(v.Devices, device)
-			c.note("devices."+device, "trust.requires "+word+" ← "+from)
-			continue
+			c.note("devices."+device, why)
 		}
-		if !ok {
+		if isHost {
+			grant(v)
+			c.note(hostNote[word], why)
+		}
+		if !ok && !isDevice && !isHost {
 			l.fail("%s.trust.requires: helm cannot grant %q", at, word)
 			continue
 		}
-		v.Capabilities = append(v.Capabilities, capability)
-		c.note("capabilities."+capability, "trust.requires "+word+" ← "+from)
+		if ok {
+			v.Capabilities = append(v.Capabilities, capability)
+			c.note("capabilities."+capability, why)
+		}
 	}
 }
 

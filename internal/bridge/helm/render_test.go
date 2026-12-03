@@ -648,3 +648,24 @@ func TestRenderProvenanceOff(t *testing.T) {
 	}
 	assert.Contains(t, commentedFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))[webValues], "  # ", "comments are on by default")
 }
+
+func TestRenderHostPowers(t *testing.T) {
+	trust := map[string]any{"is": "internal", "requires": []any{"privileged", "host-network", "host-pid", "host-filesystem", "container-socket", "fuse-device", "kernel-log"}}
+	values := commentedFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": trust})}, nil))[webValues]
+	for _, want := range []string{
+		"  privileged: true  # trust.requires privileged ← org.projectfile.deploy.default.web.trust\n",
+		"    network: true  # trust.requires host-network",
+		"    pid: true  # trust.requires host-pid",
+		"      - path: /\n        mountPath: /rootfs\n",
+		"      - path: /var/run/docker.sock\n        mountPath: /var/run/docker.sock\n        type: Socket\n",
+		"    - SYS_ADMIN  # trust.requires fuse-device",
+		"    - /dev/fuse  # trust.requires fuse-device",
+		"    - /dev/kmsg  # trust.requires kernel-log",
+	} {
+		assert.Contains(t, values, want)
+	}
+	plain := renderFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))[webValues]
+	assert.NotContains(t, plain, "privileged", "no power is granted unless declared")
+	assert.NotContains(t, plain, "host:")
+	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": map[string]any{"is": "internal", "requires": []any{"time-travel"}}})}, nil), `helm cannot grant "time-travel"`)
+}
