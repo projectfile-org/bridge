@@ -341,7 +341,7 @@ func TestRenderNeedOwesAnAddress(t *testing.T) {
 	assert.Contains(t, files[webValues], "      - app.db.password\n", "the password stays a secret the operator supplies")
 	assert.Contains(t, files[webCI], "    store:\n      address: store.example.test:1\n")
 	assert.Contains(t, files[webSchema], `"required": [`+"\n"+`                "address"`)
-	assert.Contains(t, files[".helm/app/README.md"], "- `projectfile.needs.store.address`, the `host[:port]` of a relational-database speaking postgresql you run.\n")
+	assert.Contains(t, files[".helm/app/README.md"], "- `projectfile.needs.store.address`, the `host[:port]` of a `relational-database` speaking `postgresql` you run.\n")
 }
 
 func TestRenderNeedWithoutAddressPartsOwesNoAddress(t *testing.T) {

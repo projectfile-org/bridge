@@ -450,9 +450,9 @@ func readme(pf *projectfile.Document, c chart) []byte {
 	for _, name := range deployunit.SortedKeys(c.values.Needs) {
 		owed++
 		n := c.values.Needs[name]
-		what := n.Is
+		what := "`" + n.Is + "`"
 		if n.Speaks != "" {
-			what += " speaking " + n.Speaks
+			what += " speaking `" + n.Speaks + "`"
 		}
 		fmt.Fprintf(&b, "- `projectfile.needs.%s.address`, the `host[:port]` of a %s you run%s.\n", name, what, needNote(n))
 	}
