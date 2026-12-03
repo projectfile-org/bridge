@@ -470,7 +470,7 @@ func (l *lowering) offers(s *service, at string, artifact pfmodel.Artifact, offe
 			s.labels = appendTraefik(s.labels, s.name+"-"+o.Name, o.At, port.Port)
 			for _, p := range s.labels {
 				if _, noted := s.why["labels:"+p.key]; !noted {
-					s.note("labels:"+p.key, why+" at "+o.At)
+					s.note("labels:"+p.key, why)
 				}
 			}
 			l.joinNetwork(s)

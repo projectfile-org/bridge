@@ -180,6 +180,8 @@ func TestRenderOffersByAudience(t *testing.T) {
 	assert.NotContains(t, body, `- "8080:8080"`, "a units-only or routed offer publishes no port")
 	assert.Contains(t, body, "traefik.http.routers.web-site.rule: \"Host(`${PUBLIC_DOMAIN:?PUBLIC_DOMAIN is required}`)\"")
 	assert.Contains(t, body, `traefik.http.services.web-site.loadbalancer.server.port: "8080"`)
+	pf := doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil)
+	assert.NotRegexp(t, `(?m)^ *#.*\$\{`, commented(t, pf), "a provenance comment carries no variable a compose linter would read")
 }
 
 func TestRenderPublicPortOn(t *testing.T) {
