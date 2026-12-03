@@ -50,6 +50,8 @@ var powers = map[string]func(*service){
 	"fuse-device":     func(s *service) { s.capAdd, s.devices = append(s.capAdd, "SYS_ADMIN"), append(s.devices, "/dev/fuse") },
 	"kernel-log":      func(s *service) { s.devices = append(s.devices, "/dev/kmsg") },
 	"privileged":      func(s *service) { s.privileged = true },
+	"unconfined":      func(s *service) { s.securityOpt = append(s.securityOpt, unconfined...) },
+	"ip-forward":      func(s *service) { s.sysctls = append(s.sysctls, "net.ipv4.ip_forward=1") },
 	"host-network":    func(s *service) { s.networkMode = "host" },
 	"host-pid":        func(s *service) { s.pid = "host" },
 	"host-filesystem": func(s *service) { s.volumes = append(s.volumes, hostFilesystem...) },
@@ -57,6 +59,9 @@ var powers = map[string]func(*service){
 		s.volumes, s.groupAdd = append(s.volumes, containerSocket), append(s.groupAdd, socketGroup)
 	},
 }
+
+// unconfined lifts the seccomp, AppArmor and masked-path confinement a nested container engine needs, keeping the default capabilities.
+var unconfined = []string{"seccomp=unconfined", "apparmor=unconfined", "systempaths=unconfined"}
 
 // hostFilesystem mounts the host root, proc and sys read-only where node-exporter-style readers look for them.
 var hostFilesystem = []string{"/:/rootfs:ro", "/proc:/host/proc:ro", "/sys:/host/sys:ro"}
@@ -81,6 +86,7 @@ type service struct {
 	command              []string
 	stopGrace            string
 	capAdd, devices      []string
+	securityOpt, sysctls []string
 	groupAdd             []string
 	privileged           bool
 	networkMode, pid     string
@@ -278,6 +284,11 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	l.offers(&s, at, artifact, u.Offers, l.field(u, "offers"))
 	l.settings(&s, at, artifact, u.Needs, l.field(u, "needs"), l.artifactKey(u.Runs, artifact.Key))
 	l.env(&s, at, artifact, u)
+	if len(u.Command) > 0 {
+		genlog.Debug("compose: unit command", "unit", s.name, "command", u.Command)
+		s.command = u.Command
+		s.note("command", l.field(u, "command"))
+	}
 	if s.networkMode != "" && len(s.ports) > 0 {
 		genlog.Info("compose: a host-network unit publishes its ports itself", "unit", s.name, "ports", s.ports)
 	}
@@ -400,7 +411,7 @@ func (l *lowering) trust(s *service, at string, t pfmodel.DeployTrust, from stri
 		}
 		grant(s)
 		why := "trust.requires " + word + " ← " + from
-		for field, items := range map[string][]string{"cap_add": s.capAdd, "devices": s.devices, "volumes": s.volumes, "group_add": s.groupAdd} {
+		for field, items := range map[string][]string{"cap_add": s.capAdd, "devices": s.devices, "volumes": s.volumes, "group_add": s.groupAdd, "security_opt": s.securityOpt, "sysctls": s.sysctls} {
 			for _, item := range items {
 				if _, noted := s.why[field+":"+item]; !noted {
 					s.note(field+":"+item, why)
@@ -419,7 +430,11 @@ func (l *lowering) trust(s *service, at string, t pfmodel.DeployTrust, from stri
 func (l *lowering) keeps(s *service, at string, keeps []pfmodel.DeployKeep, from string) {
 	for _, k := range keeps {
 		why := from + "." + k.Name
-		genlog.Debug("compose: keep", "unit", s.name, "keep", k.Name, "at", k.At, "worth", k.Worth)
+		genlog.Debug("compose: keep", "unit", s.name, "keep", k.Name, "at", k.At, "worth", k.Worth, "from", k.From)
+		if k.From != "" {
+			l.sharedKeep(s, at, k, why)
+			continue
+		}
 		if k.Worth == "disposable" {
 			s.volumes = append(s.volumes, k.At)
 			s.note("volumes:"+k.At, why)
@@ -444,6 +459,33 @@ func (l *lowering) keeps(s *service, at string, keeps []pfmodel.DeployKeep, from
 		s.note("volumes:"+name+":"+k.At, why)
 		l.volumes = append(l.volumes, v)
 	}
+}
+
+// sharedKeep mounts the named volume of another unit's keep, read-only when the keep says so.
+func (l *lowering) sharedKeep(s *service, at string, k pfmodel.DeployKeep, why string) {
+	owner, name, _ := strings.Cut(k.From, ".")
+	u, ok := l.units[owner]
+	var source pfmodel.DeployKeep
+	for _, candidate := range u.Keeps {
+		if candidate.Name == name {
+			source = candidate
+		}
+	}
+	genlog.Debug("compose: shared keep", "unit", s.name, "keep", k.Name, "from", k.From, "owner", ok, "source", source.Name, "worth", source.Worth)
+	switch {
+	case !ok || source.Name == "" || source.From != "":
+		l.fail("%s.keeps.%s.from: compose finds no keep %q owned by a unit", at, k.Name, k.From)
+		return
+	case source.Worth == "disposable":
+		l.fail("%s.keeps.%s.from: compose shares no disposable keep, %q lives in one container", at, k.Name, k.From)
+		return
+	}
+	mount := owner + "-" + name + ":" + k.At
+	if k.ReadOnly {
+		mount += ":ro"
+	}
+	s.volumes = append(s.volumes, mount)
+	s.note("volumes:"+mount, why+" from "+k.From)
 }
 
 // offers lowers each offer by audience: nothing for units, a loopback port for operators, Traefik or a port for everyone.
@@ -880,8 +922,17 @@ func (w *writer) service(s service) {
 	}
 	w.list("command", quoted(s.command), s)
 	w.line("    cap_drop: [ALL]", s.why["cap_drop"])
-	w.line("    security_opt: [no-new-privileges:true]", s.why["security_opt"])
+	if len(s.securityOpt) == 0 {
+		w.line("    security_opt: [no-new-privileges:true]", s.why["security_opt"])
+	} else {
+		w.b.WriteString("    security_opt:\n")
+		w.line("      - no-new-privileges:true", s.why["security_opt"])
+		for _, opt := range s.securityOpt {
+			w.line("      - "+opt, s.why["security_opt:"+opt])
+		}
+	}
 	w.list("cap_add", s.capAdd, s)
+	w.list("sysctls", s.sysctls, s)
 	w.list("devices", s.devices, s)
 	w.list("group_add", s.groupAdd, s)
 	w.list("tmpfs", s.tmpfs, s)

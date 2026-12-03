@@ -31,6 +31,8 @@ const (
 	yes       = "true"
 	// wordPrivileged is the trust word and the library value that run a container privileged.
 	wordPrivileged = "privileged"
+	// wordUnconfined is the trust word and the library value that lift seccomp, AppArmor and /proc masking.
+	wordUnconfined = "unconfined"
 )
 
 // shapes are the deploy shapes the library chart runs as they are named.
@@ -45,6 +47,8 @@ var devices = map[string]string{"tun-device": "/dev/net/tun", "fuse-device": "/d
 // hostPowers maps each `trust.requires` word to the host access it sets in the library values.
 var hostPowers = map[string]func(*libValues){
 	wordPrivileged:     func(v *libValues) { v.Privileged = true },
+	wordUnconfined:     func(v *libValues) { v.Unconfined = true },
+	"ip-forward":       func(v *libValues) { v.Sysctls = map[string]string{"net.ipv4.ip_forward": "1"} },
 	"host-network":     func(v *libValues) { v.host().Network = true },
 	"host-pid":         func(v *libValues) { v.host().PID = true },
 	"host-filesystem":  func(v *libValues) { v.host().Mounts = append(v.host().Mounts, hostFilesystem...) },
@@ -52,7 +56,7 @@ var hostPowers = map[string]func(*libValues){
 }
 
 // hostNote is the values path each host power is commented on.
-var hostNote = map[string]string{wordPrivileged: wordPrivileged, "host-network": "host.network", "host-pid": "host.pid", "host-filesystem": "host.mounts", "container-socket": "host.mounts"}
+var hostNote = map[string]string{wordPrivileged: wordPrivileged, wordUnconfined: wordUnconfined, "ip-forward": "sysctls", "host-network": "host.network", "host-pid": "host.pid", "host-filesystem": "host.mounts", "container-socket": "host.mounts"}
 
 // hostFilesystem mounts the node root, proc and sys read-only where node-exporter-style readers look for them.
 var hostFilesystem = []libMount{{"/", "/rootfs", ""}, {"/proc", "/host/proc", ""}, {"/sys", "/host/sys", ""}}
@@ -287,6 +291,11 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 	v.Scratch = []libScratch{{"tmp", "/tmp", mebibytes(p.MemoryMiB / 4)}, {"b19", "/run/b19", mebibytes(p.MemoryMiB / 8)}}
 	c.note("scratch.tmp", "a quarter of the memory, size "+v.Size)
 	c.note("scratch.b19", "an eighth of the memory, size "+v.Size)
+	if len(u.Command) > 0 {
+		genlog.Debug("helm: unit command", "unit", v.Component, "command", u.Command)
+		v.Command = u.Command
+		c.note("command", deployunit.Origin(l.pf, l.config, u, "command"))
+	}
 	l.health(&c, doc, artifact.Key, u.Runs)
 	l.trust(&c, at, u.Trust, deployunit.Origin(l.pf, l.config, u, "trust"))
 	l.keeps(&c, at, u.Keeps, deployunit.Origin(l.pf, l.config, u, "keeps"))
@@ -402,7 +411,11 @@ func (l *lowering) trust(c *chart, at string, t pfmodel.DeployTrust, from string
 func (l *lowering) keeps(c *chart, at string, keeps []pfmodel.DeployKeep, from string) {
 	v := &c.values
 	for _, k := range keeps {
-		genlog.Debug("helm: keep", "unit", v.Component, "keep", k.Name, "at", k.At, "worth", k.Worth, "backup", len(k.Backup))
+		genlog.Debug("helm: keep", "unit", v.Component, "keep", k.Name, "at", k.At, "worth", k.Worth, "backup", len(k.Backup), "from", k.From)
+		if k.From != "" {
+			l.fail("%s.keeps.%s.from: helm cannot share one store between two units", at, k.Name)
+			continue
+		}
 		if k.Worth == "" {
 			l.fail("%s.keeps.%s: helm cannot lower an explicit backup norm yet, only a worth class", at, k.Name)
 			continue

@@ -42,6 +42,11 @@ const (
 	offerSite   = "site"
 	keyHost     = "host"
 	keyWorth    = "worth"
+	keyReadOnly = "read-only"
+	worthGone   = "disposable"
+	worthRedo   = "rebuildable"
+	trustInside = "internal"
+	keepStatic  = "static"
 	domainExpr  = "${domain}"
 	testConfig  = "example"
 	unitWorker  = "worker"
@@ -209,7 +214,7 @@ func TestRenderRefusesOperatorPublicName(t *testing.T) {
 func TestRenderKeeps(t *testing.T) {
 	keeps := map[string]any{
 		"db":      map[string]any{"at": "/app/db", keyWorth: "irreplaceable"},
-		"scratch": map[string]any{"at": "/app/scratch", keyWorth: "disposable"},
+		"scratch": map[string]any{"at": "/app/scratch", keyWorth: worthGone},
 		"logs":    map[string]any{"at": "/app/logs", "backup": map[string]any{"lose-at-most": "P1D", "keep": "P30D", "elsewhere": true}},
 	}
 	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyKeeps: keeps})}, nil))
@@ -250,7 +255,7 @@ func TestRenderTrust(t *testing.T) {
 	trust := map[string]any{"is": "exposed", keyRequires: []any{"network-admin", "tun-device"}}
 	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: trust})}, nil))
 	assert.Contains(t, body, "cap_add:\n      - NET_ADMIN\n    devices:\n      - /dev/net/tun\n")
-	bad := map[string]any{"is": "internal", keyRequires: []any{"raw-disk"}}
+	bad := map[string]any{"is": trustInside, keyRequires: []any{"raw-disk"}}
 	_, err := render(doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: bad})}, nil), testConfig)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `org.projectfile.deploy.example.web.trust.requires: compose cannot grant "raw-disk"`)
@@ -271,7 +276,7 @@ func TestRenderPassesComposeConfig(t *testing.T) {
 		t.Skipf("docker not on PATH: %v", err)
 	}
 	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": domainExpr}}
-	keeps := map[string]any{"db": map[string]any{"at": "/app/db", keyWorth: "rebuildable"}}
+	keeps := map[string]any{"db": map[string]any{"at": "/app/db", keyWorth: worthRedo}}
 	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers, keyKeeps: keeps})}, nil))
 	dir := t.TempDir()
 	file := filepath.Join(dir, "example.yaml")
@@ -407,7 +412,7 @@ func TestRenderOwnOptionBeatsShared(t *testing.T) {
 
 func TestRenderReadOnlyOption(t *testing.T) {
 	units := map[string]any{unitWeb: unit(nil)}
-	writable := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{"dev": map[string]any{"read-only": false}}}}
+	writable := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{"dev": map[string]any{keyReadOnly: false}}}}
 	dev, err := render(doc(units, writable), "dev")
 	require.NoError(t, err)
 	assert.NotContains(t, string(dev), "read_only", "read-only false leaves the root writable")
@@ -706,7 +711,7 @@ func TestRenderProvenanceNamesEachSource(t *testing.T) {
 		unitWeb: unit(map[string]any{
 			keyNeeds:  map[string]any{needStore: map[string]any{"is": unitDB, keyFills: map[string]any{keyHost: keyHost}}},
 			keyOffers: map[string]any{offerAdmin: map[string]any{keyPort: portHTTP, "to": audienceOps}},
-			keyKeeps:  map[string]any{"data": map[string]any{"at": "/app/data", keyWorth: "rebuildable"}},
+			keyKeeps:  map[string]any{"data": map[string]any{"at": "/app/data", keyWorth: worthRedo}},
 			keyEnv:    map[string]any{"APP_MODE": "on"},
 		}),
 	}
@@ -741,7 +746,7 @@ func TestRenderProvenanceIdleNamesItsSwitch(t *testing.T) {
 }
 
 func TestRenderProvenanceSharedOptionNamesTheSharedKey(t *testing.T) {
-	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{keySize: "nano", "read-only": false}}}
+	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{keySize: "nano", keyReadOnly: false}}}
 	body := commented(t, doc(map[string]any{unitWeb: unit(nil)}, option))
 	assert.Contains(t, body, sourced("          ", `cpus: "0.25"`, "size nano ← org.projectfile.bridge.compose.size"))
 	assert.NotContains(t, body, "read_only")
@@ -769,7 +774,7 @@ func TestRenderProvenanceForeignAndProviderUnits(t *testing.T) {
 
 func TestRenderHostPowers(t *testing.T) {
 	offers := map[string]any{offerAdmin: map[string]any{keyPort: portHTTP, "to": audienceOps}}
-	trust := map[string]any{"is": "internal", keyRequires: []any{"privileged", "host-network", "host-pid", "host-filesystem", "container-socket", "fuse-device", "kernel-log"}}
+	trust := map[string]any{"is": trustInside, keyRequires: []any{"privileged", "host-network", "host-pid", "host-filesystem", "container-socket", "fuse-device", "kernel-log"}}
 	body := commented(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers, keyTrust: trust})}, nil))
 	for _, want := range []string{
 		sourced("    ", "privileged: true", "trust.requires privileged ← org.projectfile.deploy.default.web.trust"),
@@ -787,4 +792,44 @@ func TestRenderHostPowers(t *testing.T) {
 	}
 	assert.NotContains(t, body, "ports:", "the host network publishes every port itself")
 	assert.NotContains(t, renderString(t, doc(map[string]any{unitWeb: unit(nil)}, nil)), "privileged", "no power is granted unless declared")
+}
+
+func TestRenderUnconfinedAndIPForward(t *testing.T) {
+	trust := map[string]any{"is": trustInside, keyRequires: []any{"unconfined", "ip-forward"}}
+	body := commented(t, doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: trust})}, nil))
+	for _, want := range []string{
+		"    security_opt:\n      # secure default\n      - no-new-privileges:true\n",
+		sourced("      ", "- seccomp=unconfined", "trust.requires unconfined ← org.projectfile.deploy.default.web.trust"),
+		"      - apparmor=unconfined\n",
+		"      - systempaths=unconfined\n",
+		sourced("      ", "- net.ipv4.ip_forward=1", "trust.requires ip-forward ← org.projectfile.deploy.default.web.trust"),
+	} {
+		assert.Contains(t, body, want)
+	}
+	assert.NotContains(t, body, "privileged", "unconfined keeps the default capabilities")
+	assert.Contains(t, renderString(t, doc(map[string]any{unitWeb: unit(nil)}, nil)), "security_opt: [no-new-privileges:true]\n", "an unconfined-free unit keeps the inline form")
+}
+
+func TestRenderUnitCommand(t *testing.T) {
+	body := commented(t, doc(map[string]any{unitWeb: unit(map[string]any{"command": []any{"app", "worker"}})}, nil))
+	assert.Contains(t, body, sourced("    ", "command:", "org.projectfile.deploy.default.web.command"))
+	assert.Contains(t, body, "      - \"app\"\n      - \"worker\"\n")
+}
+
+func TestRenderSharedKeep(t *testing.T) {
+	units := map[string]any{
+		"db":    unit(map[string]any{keyKeeps: map[string]any{keepStatic: map[string]any{"at": "/app/static", keyWorth: worthRedo}}}),
+		unitWeb: unit(map[string]any{keyKeeps: map[string]any{keepStatic: map[string]any{"at": "/app/public", "from": "db.static", keyReadOnly: true}}}),
+	}
+	body := renderString(t, doc(units, nil))
+	assert.Contains(t, body, "      - db-static:/app/static\n")
+	assert.Contains(t, body, "      - db-static:/app/public:ro\n")
+	assert.NotContains(t, body, "web-static", "a shared keep declares no volume of its own")
+	for name, from := range map[string]string{"no such keep": "db.nothing", worthGone: "db.scratch"} {
+		units["db"] = unit(map[string]any{keyKeeps: map[string]any{"scratch": map[string]any{"at": "/app/scratch", keyWorth: worthGone}}})
+		units[unitWeb] = unit(map[string]any{keyKeeps: map[string]any{keepStatic: map[string]any{"at": "/app/public", "from": from}}})
+		_, err := render(doc(units, nil), testConfig)
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "org.projectfile.deploy.example.web.keeps.static.from: compose", name)
+	}
 }

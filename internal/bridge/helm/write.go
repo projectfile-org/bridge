@@ -54,6 +54,9 @@ type libValues struct {
 	Capabilities  []string              `yaml:"capabilities,omitempty"`
 	Devices       []string              `yaml:"devices,omitempty"`
 	Privileged    bool                  `yaml:"privileged,omitempty"`
+	Unconfined    bool                  `yaml:"unconfined,omitempty"`
+	Sysctls       map[string]string     `yaml:"sysctls,omitempty"`
+	Command       []string              `yaml:"command,omitempty"`
 	Host          *libHost              `yaml:"host,omitempty"`
 	Public        *libPublic            `yaml:"public,omitempty"`
 	Routes        map[string]libRoute   `yaml:"routes,omitempty"`

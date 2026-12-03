@@ -32,6 +32,8 @@ type DeployUnit struct {
 	Trust  DeployTrust
 	// Env holds the plain environment variables the unit sets beside its artifact's settings.
 	Env map[string]string
+	// Command replaces the artifact's default command, nil to keep it.
+	Command []string
 	// Implicit marks the unit a deploy block with no unit of its own runs.
 	Implicit bool
 }
@@ -42,6 +44,9 @@ type DeployKeep struct {
 	At     string
 	Worth  string
 	Backup map[string]string
+	// From names the `<unit>.<keep>` this keep shares, empty for a keep of its own.
+	From     string
+	ReadOnly bool
 }
 
 // DeployOffer is one thing a unit serves: an artifact port name, an audience and an optional public name.
@@ -177,17 +182,18 @@ func ForeignDeployUnit(doc *projectfile.Document, name, coords string) (DeployUn
 // parseUnit reads one unit's fields from its map.
 func parseUnit(name string, um map[string]any) DeployUnit {
 	return DeployUnit{
-		Name:   name,
-		Runs:   strVal(um, "runs"),
-		Shape:  strVal(um, "shape"),
-		Every:  strVal(um, "every"),
-		At:     strVal(um, "at"),
-		Size:   strVal(um, "size"),
-		Keeps:  parseKeeps(um),
-		Offers: parseOffers(um),
-		Needs:  parseNeeds(um),
-		Trust:  parseTrust(um["trust"]),
-		Env:    strMapVal(um, "env"),
+		Name:    name,
+		Runs:    strVal(um, "runs"),
+		Shape:   strVal(um, "shape"),
+		Every:   strVal(um, "every"),
+		At:      strVal(um, "at"),
+		Size:    strVal(um, "size"),
+		Keeps:   parseKeeps(um),
+		Offers:  parseOffers(um),
+		Needs:   parseNeeds(um),
+		Trust:   parseTrust(um["trust"]),
+		Env:     strMapVal(um, "env"),
+		Command: strListVal(um, "command"),
 	}
 }
 
@@ -298,7 +304,7 @@ func parseKeeps(um map[string]any) []DeployKeep {
 			}
 			norm[k] = scalarString(v)
 		}
-		out = append(out, DeployKeep{Name: name, At: strVal(km, "at"), Worth: strVal(km, "worth"), Backup: norm})
+		out = append(out, DeployKeep{Name: name, At: strVal(km, "at"), Worth: strVal(km, "worth"), Backup: norm, From: strVal(km, "from"), ReadOnly: boolVal(km, "read-only")})
 	}
 	return out
 }

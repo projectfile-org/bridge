@@ -32,6 +32,9 @@ const (
 	envDBPassword = "APP_DB_PASSWORD"
 	protoPostgres = "postgresql"
 	trustExposed  = "exposed"
+	trustInside   = "internal"
+	worthRedo     = "rebuildable"
+	keyWorth      = "worth"
 	keyTrust      = "trust"
 	nameVPN       = "vpn"
 )
@@ -665,8 +668,8 @@ func TestRenderProvenanceOff(t *testing.T) {
 }
 
 func TestRenderHostPowers(t *testing.T) {
-	trust := map[string]any{"is": "internal", "requires": []any{"privileged", "host-network", "host-pid", "host-filesystem", "container-socket", "fuse-device", "kernel-log"}}
-	values := commentedFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": trust})}, nil))[webValues]
+	trust := map[string]any{"is": trustInside, keyRequires: []any{"privileged", "host-network", "host-pid", "host-filesystem", "container-socket", "fuse-device", "kernel-log"}}
+	values := commentedFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: trust})}, nil))[webValues]
 	for _, want := range []string{
 		sourced("  ", "privileged: true", "trust.requires privileged ← org.projectfile.deploy.default.web.trust"),
 		"# trust.requires host-network ← org.projectfile.deploy.default.web.trust\n    network: true\n",
@@ -682,5 +685,26 @@ func TestRenderHostPowers(t *testing.T) {
 	plain := renderFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))[webValues]
 	assert.NotContains(t, plain, "privileged", "no power is granted unless declared")
 	assert.NotContains(t, plain, "host:")
-	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": map[string]any{"is": "internal", "requires": []any{"time-travel"}}})}, nil), `helm cannot grant "time-travel"`)
+	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": map[string]any{"is": trustInside, keyRequires: []any{"time-travel"}}})}, nil), `helm cannot grant "time-travel"`)
+}
+
+func TestRenderUnconfinedIPForwardAndCommand(t *testing.T) {
+	trust := map[string]any{"is": trustInside, keyRequires: []any{"unconfined", "ip-forward"}}
+	values := commentedFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: trust, keyCommand: []any{"app", "queue"}})}, nil))[webValues]
+	for _, want := range []string{
+		sourced("  ", "unconfined: true", "trust.requires unconfined ← org.projectfile.deploy.default.web.trust"),
+		"# trust.requires ip-forward ← org.projectfile.deploy.default.web.trust\n  sysctls:\n    net.ipv4.ip_forward: \"1\"\n",
+		"# org.projectfile.deploy.default.web.command\n  command:\n    - app\n    - queue\n",
+	} {
+		assert.Contains(t, values, want)
+	}
+	assert.NotContains(t, values, "privileged", "unconfined keeps the dropped capabilities")
+}
+
+func TestRenderRefusesSharedKeep(t *testing.T) {
+	units := map[string]any{
+		"db":    unit(map[string]any{keyKeeps: map[string]any{"static": map[string]any{"at": "/app/static", keyWorth: worthRedo}}}),
+		unitWeb: unit(map[string]any{keyKeeps: map[string]any{"static": map[string]any{"at": "/app/public", "from": "db.static"}}}),
+	}
+	renderErr(t, doc(units, nil), "org.projectfile.deploy.default.web.keeps.static.from: helm cannot share one store between two units")
 }
