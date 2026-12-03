@@ -68,6 +68,7 @@ type service struct {
 	labels               []pair
 	dependsOn            []pair
 	writable             bool
+	idle                 bool
 }
 
 type volume struct {
@@ -218,6 +219,7 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	l.offers(&s, at, artifact, u.Offers)
 	l.settings(&s, at, artifact, u.Needs)
 	l.env(&s, at, artifact, u)
+	s.idle = u.Implicit && len(u.Offers) == 0 && u.Shape != shapeOnce
 	return s
 }
 

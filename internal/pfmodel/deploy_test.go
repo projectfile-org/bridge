@@ -76,7 +76,7 @@ func TestGetDeployUnitsImplicit(t *testing.T) {
 	units, err := pfmodel.GetDeployUnits(doc(map[string]any{implicitKey: image, "cli": map[string]any{keyKind: "binary"}}), implicitConfig)
 	require.NoError(t, err)
 	require.Len(t, units, 1, "a deploy block with no unit runs its only image")
-	want := pfmodel.DeployUnit{Name: implicitName, Runs: implicitKey, Shape: shapeSingleton, Size: "xlarge", Trust: pfmodel.DeployTrust{Is: "exposed"}}
+	want := pfmodel.DeployUnit{Name: implicitName, Runs: implicitKey, Shape: shapeSingleton, Size: "xlarge", Trust: pfmodel.DeployTrust{Is: "exposed"}, Implicit: true}
 	assert.Equal(t, want, units[0], "an overlay patches the implicit unit by the project name")
 	for name, artifacts := range map[string]map[string]any{"no image": {}, "two images": {"a": image, "b": image}} {
 		units, err := pfmodel.GetDeployUnits(doc(artifacts), pfmodel.DeployDefault)

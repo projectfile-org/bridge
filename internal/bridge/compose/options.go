@@ -18,6 +18,9 @@ import (
 // optionsKey is the compose subtree of org.projectfile.bridge.
 const optionsKey = "compose"
 
+// idleCommand keeps a unit that serves nothing running, so a dev or ci stack has a container to exec into.
+var idleCommand = []string{"sleep", "infinity"}
+
 // options reads org.projectfile.bridge.compose: a map key holds one configuration's options, a scalar key every configuration's.
 type options struct{ own, shared map[string]any }
 
@@ -126,9 +129,11 @@ func (o options) apply(s service, i int, own bool) service {
 	s.labels = append(s.labels, o.pairs("labels")...)
 	if command := o.list("command"); len(command) > 0 {
 		s.command = command
+	} else if s.idle && o.flag("idle", true) {
+		s.command = idleCommand
 	}
 	s.volumes = append(s.volumes, o.list("volumes")...)
 	s.writable = !o.flag("read-only", true)
-	genlog.Debug("compose: options applied", "unit", s.name, "container", s.containerName, "environment", len(s.environment), "labels", len(s.labels), "writable", s.writable)
+	genlog.Debug("compose: options applied", "unit", s.name, "container", s.containerName, "environment", len(s.environment), "labels", len(s.labels), "writable", s.writable, "command", s.command)
 	return s
 }

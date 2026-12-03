@@ -32,6 +32,8 @@ type DeployUnit struct {
 	Trust  DeployTrust
 	// Env holds the plain environment variables the unit sets beside its artifact's settings.
 	Env map[string]string
+	// Implicit marks the unit a deploy block with no unit of its own runs.
+	Implicit bool
 }
 
 // DeployKeep is one thing a unit keeps: a path and either a worth class or an explicit backup norm.
@@ -114,13 +116,14 @@ func GetDeployUnits(doc *projectfile.Document, configuration string) ([]DeployUn
 		return nil, err
 	}
 	units, _ := m[DeployDefault].(map[string]any)
-	if len(units) == 0 {
+	implicit := len(units) == 0
+	if implicit {
 		units = implicitUnit(doc)
 	}
 	if overlay := m[configuration]; configuration != DeployDefault && overlay != nil {
 		units, _ = mergepatch.Apply(units, overlay).(map[string]any)
 	}
-	genlog.Debug("deploy units", "configuration", configuration, "units", len(units))
+	genlog.Debug("deploy units", "configuration", configuration, "units", len(units), "implicit", implicit)
 	out := make([]DeployUnit, 0, len(units))
 	for _, name := range sortedMapKeys(units) {
 		um, ok := units[name].(map[string]any)
@@ -132,7 +135,9 @@ func GetDeployUnits(doc *projectfile.Document, configuration string) ([]DeployUn
 				return nil, fmt.Errorf("%s.%s.%s.runs: %w", DeployExtensionNS, configuration, name, err)
 			}
 		}
-		out = append(out, parseUnit(name, um))
+		u := parseUnit(name, um)
+		u.Implicit = implicit && name == doc.Identity.Name
+		out = append(out, u)
 	}
 	return out, nil
 }

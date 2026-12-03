@@ -59,6 +59,7 @@ const (
 	keyPassword = "password"
 	keyProvider = "providers"
 	protoPG     = "postgresql"
+	keyPorts    = "ports"
 )
 
 // doc builds a document with one `app` artifact (an http port, a udp port, two settings), the given units and extras.
@@ -68,7 +69,7 @@ func doc(units map[string]any, extra map[string]any) *projectfile.Document {
 		pfmodel.ImageExtensionNS: map[string]any{"path": "o/app", "tag": "latest"},
 		pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{
 			"kind": "service",
-			"ports": []any{
+			keyPorts: []any{
 				map[string]any{keyPort: 8080, keyName: portHTTP, keyProtocol: "tcp", keySpeaks: portHTTP},
 				map[string]any{keyPort: 51820, keyName: "wg", keyProtocol: "udp"},
 			},
@@ -650,4 +651,20 @@ func TestRenderUnitEnvRefusesASettingsVariable(t *testing.T) {
 	pf := doc(map[string]any{unitWeb: unit(map[string]any{keyEnv: map[string]any{"APP_DB_HOST": "db"}})}, nil)
 	_, err := renderAll(pf)
 	require.ErrorContains(t, err, `web.env.APP_DB_HOST: a setting of artifact "app" already delivers it`)
+}
+
+func TestRenderImplicitUnitIdles(t *testing.T) {
+	image := map[string]any{pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{"kind": "image", keyPorts: []any{map[string]any{keyPort: 8080, keyName: portHTTP}}}}}
+	idle := "    command:\n      - \"sleep\"\n      - \"infinity\"\n"
+	assert.Contains(t, renderString(t, doc(map[string]any{}, image)), idle, "a project that declares no unit idles its image")
+	off := map[string]any{pfmodel.ArtifactsExtensionNS: image[pfmodel.ArtifactsExtensionNS], pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{testConfig: map[string]any{"idle": false}}}}
+	assert.NotContains(t, renderString(t, doc(map[string]any{}, off)), "command:", "idle false keeps the image's own command")
+	own := map[string]any{pfmodel.ArtifactsExtensionNS: image[pfmodel.ArtifactsExtensionNS], pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{testConfig: map[string]any{keyCommand: []any{"serve"}}}}}
+	assert.Contains(t, renderString(t, doc(map[string]any{}, own)), "    command:\n      - \"serve\"\n", "a command option beats the idle default")
+	assert.NotContains(t, renderString(t, doc(map[string]any{unitWorker: unit(nil)}, nil)), "command:", "a declared unit that offers nothing runs its own process")
+	for name, overlay := range map[string]map[string]any{"offers a port": {keyOffers: map[string]any{offerAdmin: map[string]any{keyPort: portHTTP, "to": audienceOps}}}, "runs once": {keyShape: shapeOnce}} {
+		pf := doc(map[string]any{}, image)
+		pf.Extensions[pfmodel.DeployExtensionNS] = map[string]any{testConfig: map[string]any{artApp: overlay}}
+		assert.NotContains(t, renderString(t, pf), "infinity", "an implicit unit that %s runs its own process", name)
+	}
 }
