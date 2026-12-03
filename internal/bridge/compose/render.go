@@ -787,7 +787,7 @@ type networks struct {
 	why             string
 }
 
-// writer emits a compose file, ending each line with the source of its value when on.
+// writer emits a compose file, heading each line with the source of its value when on.
 type writer struct {
 	b                   strings.Builder
 	on                  bool
@@ -795,13 +795,12 @@ type writer struct {
 	project, projectWhy string
 }
 
-// line writes one line and its provenance comment.
+// line writes one line under its provenance comment, indented like it.
 func (w *writer) line(text, why string) {
-	w.b.WriteString(text)
 	if w.on && why != "" {
-		w.b.WriteString("  # " + why)
+		w.b.WriteString(text[:len(text)-len(strings.TrimLeft(text, " "))] + "# " + why + "\n")
 	}
-	w.b.WriteString("\n")
+	w.b.WriteString(text + "\n")
 }
 
 // write emits the compose file: doc start, REUSE header, banner, project name, services, volumes, secrets, networks.

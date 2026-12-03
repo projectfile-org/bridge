@@ -106,12 +106,21 @@ func renderString(t *testing.T, pf *projectfile.Document) string {
 	return plain(string(body))
 }
 
-// trailing matches one provenance comment at the end of a generated line.
-var trailing = regexp.MustCompile(`(?m)  # .*$`)
+// sourceLine matches one provenance comment line above a generated line.
+var sourceLine = regexp.MustCompile(`(?m)^ *# .*\n`)
 
-// plain drops the provenance comments, so a case pins the compose shape alone.
+// plain drops the provenance comments below the banner, so a case pins the compose shape alone.
 func plain(body string) string {
-	return trailing.ReplaceAllString(body, "")
+	head, rest, ok := strings.Cut(body, core.Marker)
+	if !ok {
+		return body
+	}
+	return head + core.Marker + sourceLine.ReplaceAllString(rest, "")
+}
+
+// sourced is a generated line under its provenance comment, both at indent.
+func sourced(indent, line, why string) string {
+	return indent + "# " + why + "\n" + indent + line + "\n"
 }
 
 func TestRenderNoDeployIsNothing(t *testing.T) {
@@ -703,20 +712,20 @@ func TestRenderProvenanceNamesEachSource(t *testing.T) {
 	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)[testConfig] = map[string]any{unitWeb: map[string]any{keySize: "large"}}
 	body := commented(t, pf)
 	for _, want := range []string{
-		`cpus: "2.0"  # size large ← org.projectfile.deploy.example.web.size`,
-		`cpus: "1.0"  # size small ← default size`,
-		`restart: "unless-stopped"  # shape singleton ← org.projectfile.deploy.default.web.shape`,
-		"read_only: true  # secure default; org.projectfile.bridge.compose.example.read-only: false disables",
-		"      db:  # org.projectfile.deploy.default.web.needs.store",
-		`APP_DB_HOST: "db"  # org.projectfile.artifacts.app.settings.host, filled by org.projectfile.deploy.default.web.needs.store`,
-		"APP_DB_HOST:  # org.projectfile.artifacts.app.settings.host, the operator's value",
-		`APP_MODE: "on"  # org.projectfile.deploy.default.web.env.APP_MODE`,
-		"- app.db.password  # org.projectfile.artifacts.app.settings.password",
-		`- "127.0.0.1:8080:8080"  # org.projectfile.deploy.default.web.offers.admin, to operators`,
-		"- web-data:/app/data  # org.projectfile.deploy.default.web.keeps.data",
-		"  web-data:  # org.projectfile.deploy.default.web.keeps.data",
-		`test: ["CMD", "healthcheck.d"]  # org.projectfile.health.combined`,
-		"image: " + testImage + "  # primary ref of " + pfmodel.SinksExtensionNS,
+		sourced("          ", `cpus: "2.0"`, "size large ← org.projectfile.deploy.example.web.size"),
+		sourced("          ", `cpus: "1.0"`, "size small ← default size"),
+		sourced("    ", `restart: "unless-stopped"`, "shape singleton ← org.projectfile.deploy.default.web.shape"),
+		sourced("    ", "read_only: true", "secure default; org.projectfile.bridge.compose.example.read-only: false disables"),
+		sourced("      ", "db:", "org.projectfile.deploy.default.web.needs.store"),
+		sourced("      ", `APP_DB_HOST: "db"`, "org.projectfile.artifacts.app.settings.host, filled by org.projectfile.deploy.default.web.needs.store"),
+		sourced("      ", "APP_DB_HOST:", "org.projectfile.artifacts.app.settings.host, the operator's value"),
+		sourced("      ", `APP_MODE: "on"`, "org.projectfile.deploy.default.web.env.APP_MODE"),
+		sourced("      ", "- app.db.password", "org.projectfile.artifacts.app.settings.password"),
+		sourced("      ", `- "127.0.0.1:8080:8080"`, "org.projectfile.deploy.default.web.offers.admin, to operators"),
+		sourced("      ", "- web-data:/app/data", "org.projectfile.deploy.default.web.keeps.data"),
+		sourced("  ", "web-data:", "org.projectfile.deploy.default.web.keeps.data"),
+		sourced("      ", `test: ["CMD", "healthcheck.d"]`, "org.projectfile.health.combined"),
+		sourced("    ", "image: "+testImage, "primary ref of "+pfmodel.SinksExtensionNS),
 	} {
 		assert.Contains(t, body, want)
 	}
@@ -726,13 +735,13 @@ func TestRenderProvenanceIdleNamesItsSwitch(t *testing.T) {
 	pf := doc(nil, nil)
 	pf.Extensions[pfmodel.ArtifactsExtensionNS].(map[string]any)[artApp].(map[string]any)["kind"] = keyImage
 	pf.Extensions[pfmodel.DeployExtensionNS] = map[string]any{testConfig: nil}
-	assert.Contains(t, commented(t, pf), "command:  # implicit unit idles; org.projectfile.bridge.compose.example.idle: false disables\n")
+	assert.Contains(t, commented(t, pf), sourced("    ", "command:", "implicit unit idles; org.projectfile.bridge.compose.example.idle: false disables"))
 }
 
 func TestRenderProvenanceSharedOptionNamesTheSharedKey(t *testing.T) {
 	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{keySize: "nano", "read-only": false}}}
 	body := commented(t, doc(map[string]any{unitWeb: unit(nil)}, option))
-	assert.Contains(t, body, `cpus: "0.25"  # size nano ← org.projectfile.bridge.compose.size`)
+	assert.Contains(t, body, sourced("          ", `cpus: "0.25"`, "size nano ← org.projectfile.bridge.compose.size"))
 	assert.NotContains(t, body, "read_only")
 }
 
@@ -741,7 +750,7 @@ func TestRenderProvenanceOff(t *testing.T) {
 	for _, scope := range []map[string]any{{"provenance": false}, {testConfig: map[string]any{"provenance": false}}} {
 		option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: scope}}
 		body := commented(t, doc(units, option))
-		assert.Equal(t, plain(body), body, "provenance: false writes no trailing comment")
+		assert.Equal(t, plain(body), body, "provenance: false writes no comment")
 	}
 	assert.NotEqual(t, plain(commented(t, doc(units, nil))), commented(t, doc(units, nil)), "comments are on by default")
 }
@@ -749,11 +758,11 @@ func TestRenderProvenanceOff(t *testing.T) {
 func TestRenderProvenanceForeignAndProviderUnits(t *testing.T) {
 	units := map[string]any{"db": map[string]any{keyRuns: dbCoords}, unitWeb: unit(nil)}
 	db := after(t, commented(t, foreignDoc(t, units, nil)), "  db:\n")
-	assert.Contains(t, db, "image: ${O9S_POSTGRESQL_IMAGE}  # "+dbCoords+" ← org.projectfile.deploy.default.db.runs\n")
-	assert.Contains(t, db, "db-data:/app/data/db  # "+dbCoords+" deploy unit keeps.data\n", "a field the owner declares names the owner")
+	assert.Contains(t, db, sourced("    ", "image: ${O9S_POSTGRESQL_IMAGE}", dbCoords+" ← org.projectfile.deploy.default.db.runs"))
+	assert.Contains(t, db, sourced("      ", "- db-data:/app/data/db", dbCoords+" deploy unit keeps.data"), "a field the owner declares names the owner")
 	needs := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase}})}
 	provided := commented(t, foreignDoc(t, needs, map[string]any{keyProvider: map[string]any{capDatabase: dbCoords}}))
-	assert.Contains(t, provided, "image: ${O9S_POSTGRESQL_IMAGE}  # "+dbCoords+" ← org.projectfile.bridge.compose.example.providers."+capDatabase+"\n")
+	assert.Contains(t, provided, sourced("    ", "image: ${O9S_POSTGRESQL_IMAGE}", dbCoords+" ← org.projectfile.bridge.compose.example.providers."+capDatabase))
 }
 
 func TestRenderHostPowers(t *testing.T) {
@@ -761,16 +770,16 @@ func TestRenderHostPowers(t *testing.T) {
 	trust := map[string]any{"is": "internal", keyRequires: []any{"privileged", "host-network", "host-pid", "host-filesystem", "container-socket", "fuse-device", "kernel-log"}}
 	body := commented(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers, keyTrust: trust})}, nil))
 	for _, want := range []string{
-		"    privileged: true  # trust.requires privileged ← org.projectfile.deploy.default.web.trust\n",
-		"    network_mode: host  # trust.requires host-network ← org.projectfile.deploy.default.web.trust\n",
-		"    pid: host  # trust.requires host-pid ← org.projectfile.deploy.default.web.trust\n",
-		"      - /:/rootfs:ro  # trust.requires host-filesystem ← org.projectfile.deploy.default.web.trust\n",
+		sourced("    ", "privileged: true", "trust.requires privileged ← org.projectfile.deploy.default.web.trust"),
+		sourced("    ", "network_mode: host", "trust.requires host-network ← org.projectfile.deploy.default.web.trust"),
+		sourced("    ", "pid: host", "trust.requires host-pid ← org.projectfile.deploy.default.web.trust"),
+		sourced("      ", "- /:/rootfs:ro", "trust.requires host-filesystem ← org.projectfile.deploy.default.web.trust"),
 		"      - /sys:/host/sys:ro",
-		"      - /var/run/docker.sock:/var/run/docker.sock:ro  # trust.requires container-socket",
-		"    group_add:\n      - \"${DOCKER_GID:-995}\"  # trust.requires container-socket",
-		"      - SYS_ADMIN  # trust.requires fuse-device",
-		"      - /dev/fuse  # trust.requires fuse-device",
-		"      - /dev/kmsg  # trust.requires kernel-log",
+		"# trust.requires container-socket ← org.projectfile.deploy.default.web.trust\n      - /var/run/docker.sock:/var/run/docker.sock:ro\n",
+		"    group_add:\n      # trust.requires container-socket ← org.projectfile.deploy.default.web.trust\n      - \"${DOCKER_GID:-995}\"\n",
+		"# trust.requires fuse-device ← org.projectfile.deploy.default.web.trust\n      - SYS_ADMIN\n",
+		"# trust.requires fuse-device ← org.projectfile.deploy.default.web.trust\n      - /dev/fuse\n",
+		"# trust.requires kernel-log ← org.projectfile.deploy.default.web.trust\n      - /dev/kmsg\n",
 	} {
 		assert.Contains(t, body, want)
 	}
