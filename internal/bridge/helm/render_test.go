@@ -591,3 +591,15 @@ func TestRenderNeedProtocolIsTheOperatorsChoice(t *testing.T) {
 	assert.Contains(t, files[webSchema], "\"enum\": [\n                    \"mysql\",\n                    \"postgresql\"\n")
 	assert.Contains(t, files[".helm/app/README.md"], "set `speaks` to one of mysql, postgresql")
 }
+
+func TestRenderUnitEnv(t *testing.T) {
+	pf := withConfig(doc(map[string]any{unitWeb: unit(nil)}, nil), "dev", map[string]any{unitWeb: map[string]any{keyEnv: map[string]any{"APP_DRAFTS": "true"}}})
+	files := renderFiles(t, pf)
+	assert.Contains(t, files[".helm/app/values/dev.yaml"], "    - name: APP_DRAFTS\n      value: \"true\"\n", "a devcontainer chart gets the dev values compose gets")
+	assert.NotContains(t, files[webValues], "APP_DRAFTS", "values.yaml stays default")
+}
+
+func TestRenderUnitEnvRefusesASettingsVariable(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(map[string]any{keyEnv: map[string]any{envDBPassword: "x"}})}, nil)
+	renderErr(t, pf, `web.env.APP_DB_PASSWORD: a setting of artifact "app" already delivers it`)
+}

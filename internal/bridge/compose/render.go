@@ -217,7 +217,20 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	l.keeps(&s, at, u.Keeps)
 	l.offers(&s, at, artifact, u.Offers)
 	l.settings(&s, at, artifact, u.Needs)
+	l.env(&s, at, artifact, u)
 	return s
+}
+
+// env adds the unit's plain environment variables after its settings, refusing one a setting already delivers.
+func (l *lowering) env(s *service, at string, artifact pfmodel.Artifact, u pfmodel.DeployUnit) {
+	if name := u.EnvClash(artifact); name != "" {
+		l.fail("%s.env.%s: a setting of artifact %q already delivers it", at, name, artifact.Key)
+		return
+	}
+	for _, name := range deployunit.SortedKeys(u.Env) {
+		genlog.Debug("compose: unit env", "unit", s.name, "env", name)
+		s.environment = append(s.environment, pair{name, u.Env[name]})
+	}
 }
 
 // owner is the document, artifact and image a unit runs: the project's own, or a foreign project's under its images entry.

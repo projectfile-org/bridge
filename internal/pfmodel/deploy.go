@@ -6,7 +6,9 @@ package pfmodel
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -28,6 +30,8 @@ type DeployUnit struct {
 	Offers []DeployOffer
 	Needs  []DeployNeed
 	Trust  DeployTrust
+	// Env holds the plain environment variables the unit sets beside its artifact's settings.
+	Env map[string]string
 }
 
 // DeployKeep is one thing a unit keeps: a path and either a worth class or an explicit backup norm.
@@ -155,6 +159,7 @@ func parseUnit(name string, um map[string]any) DeployUnit {
 		Offers: parseOffers(um),
 		Needs:  parseNeeds(um),
 		Trust:  parseTrust(um["trust"]),
+		Env:    strMapVal(um, "env"),
 	}
 }
 
@@ -350,4 +355,19 @@ func sortedMapKeys(m map[string]any) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// EnvClash names the first unit env variable, in sorted order, that one of the artifact's settings already delivers; empty when none does.
+func (u DeployUnit) EnvClash(a Artifact) string {
+	delivered := map[string]bool{}
+	for _, set := range a.Settings {
+		delivered[set.Env] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(u.Env)) {
+		genlog.Debug("deploy: unit env", "unit", u.Name, "env", name, "delivered", delivered[name])
+		if delivered[name] {
+			return name
+		}
+	}
+	return ""
 }

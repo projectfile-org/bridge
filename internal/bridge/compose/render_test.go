@@ -636,3 +636,18 @@ func TestRenderProviderCollidesWithOwnUnit(t *testing.T) {
 	_, err := render(ownerDoc(t, typedOwner, units, map[string]any{keyProvider: map[string]any{capDatabase: dbCoords}}), testConfig)
 	require.ErrorContains(t, err, `provider unit "postgresql" collides with the project's own unit of that name`)
 }
+
+func TestRenderUnitEnv(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
+	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)["dev"] = map[string]any{unitWeb: map[string]any{keyEnv: map[string]any{"APP_DRAFTS": "true"}}}
+	files, err := renderAll(pf)
+	require.NoError(t, err)
+	assert.Contains(t, string(files[".compose/dev.yaml"]), "      APP_DRAFTS: \"true\"\n", "the overlay's env reaches its configuration")
+	assert.NotContains(t, string(files[".compose/example.yaml"]), "APP_DRAFTS", "and no other")
+}
+
+func TestRenderUnitEnvRefusesASettingsVariable(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(map[string]any{keyEnv: map[string]any{"APP_DB_HOST": "db"}})}, nil)
+	_, err := renderAll(pf)
+	require.ErrorContains(t, err, `web.env.APP_DB_HOST: a setting of artifact "app" already delivers it`)
+}

@@ -226,6 +226,13 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 	l.keeps(v, at, u.Keeps)
 	l.offers(&c, at, artifact, u.Offers)
 	l.settings(&c, at, artifact, u.Needs)
+	if name := u.EnvClash(artifact); name != "" {
+		l.fail("%s.env.%s: a setting of artifact %q already delivers it", at, name, artifact.Key)
+	}
+	for _, name := range deployunit.SortedKeys(u.Env) {
+		genlog.Debug("helm: unit env", "unit", c.unit, "env", name)
+		c.values.Env = append(c.values.Env, libEnv{Name: name, Value: u.Env[name]})
+	}
 	return c
 }
 
