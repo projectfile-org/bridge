@@ -6,6 +6,7 @@ package helm
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -219,13 +220,55 @@ func TestRenderPublicNameLiteral(t *testing.T) {
 func TestRenderRefusedOffers(t *testing.T) {
 	cases := map[string]map[string]any{
 		"org.projectfile.deploy.default.web.offers.o.at: helm cannot restrict a public name to operators": {keyPort: portHTTP, "to": "operators", "at": domainExpr},
-		"org.projectfile.deploy.default.web.offers.o.to: helm cannot publish a port to everyone":          {keyPort: portHTTP, "to": audienceAll},
-		`org.projectfile.deploy.default.web.offers.o.to: helm cannot offer to "peers" yet`:                {keyPort: "wg", "to": "peers"},
+		"org.projectfile.deploy.default.web.offers.o.at: helm cannot put a public name in front of peers": {keyPort: "wg", "to": audiencePeer, "at": domainExpr},
+		`org.projectfile.deploy.default.web.offers.o.to: helm cannot offer to "friends" yet`:              {keyPort: "wg", "to": "friends"},
 		`org.projectfile.deploy.default.web.offers.o.port: helm finds no port "ssh"`:                      {keyPort: "ssh", "to": "units"},
 	}
 	for want, offer := range cases {
 		renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: map[string]any{"o": offer}})}, nil), want)
 	}
+}
+
+func TestRenderPublicPorts(t *testing.T) {
+	offers := map[string]any{
+		"admin":  map[string]any{keyPort: portHTTP, "to": audienceOps},
+		"tunnel": map[string]any{keyPort: "wg", "to": audiencePeer},
+		"vpn":    map[string]any{keyPort: "wg", "to": audienceAll},
+	}
+	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil))[webValues]
+	assert.Contains(t, values, "  public:\n    ports:\n      wg: 51820\n", "a peer and a public offer of one port publish it once, at its own number")
+	assert.NotContains(t, values, "http: ", "an operator port never reaches the public Service")
+	assert.Contains(t, values, "    - name: wg\n      port: 51820\n      protocol: UDP\n")
+	assert.NotContains(t, values, "routes:", "a nameless public port takes no route")
+}
+
+func TestRenderPublicPortOn(t *testing.T) {
+	for _, on := range []int{1, 65535} {
+		offers := map[string]any{"vpn": map[string]any{keyPort: "wg", "to": audienceAll, "on": on}}
+		values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil))[webValues]
+		assert.Contains(t, values, fmt.Sprintf("  public:\n    ports:\n      wg: %d\n", on))
+	}
+	clash := map[string]any{
+		"tunnel": map[string]any{keyPort: "wg", "to": audiencePeer},
+		"vpn":    map[string]any{keyPort: "wg", "to": audienceAll, "on": 443},
+	}
+	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: clash})}, nil), `helm publishes port "wg" once, and another offer puts it on`)
+	for _, offer := range []map[string]any{
+		{keyPort: portHTTP, "to": audienceOps, "on": 80},
+		{keyPort: portHTTP, "to": audienceAll, "at": domainExpr, "on": 443},
+	} {
+		renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: map[string]any{"o": offer}})}, nil),
+			"org.projectfile.deploy.default.web.offers.o.on: helm publishes a port number only for a nameless offer to everyone or peers")
+	}
+}
+
+func TestRenderNeedInternet(t *testing.T) {
+	needs := map[string]any{"swarm": needInternet}
+	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: needs})}, nil))[webValues]
+	assert.Contains(t, values, "  networkPolicy:\n    internet: true\n")
+	assert.NotContains(t, values, "needs:", "the internet is no address the operator owes")
+	none := renderFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))[webValues]
+	assert.NotContains(t, none, "internet:", "no need keeps public egress closed")
 }
 
 func TestRenderUnitNeeds(t *testing.T) {
@@ -286,8 +329,11 @@ func TestRenderTrust(t *testing.T) {
 	trust := map[string]any{"is": "exposed", "requires": []any{"network-admin"}}
 	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": trust})}, nil))[webValues]
 	assert.Contains(t, values, "  capabilities:\n    - NET_ADMIN\n")
-	bad := map[string]any{"is": "exposed", "requires": []any{"tun-device"}}
-	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": bad})}, nil), `org.projectfile.deploy.default.web.trust.requires: helm cannot grant "tun-device"`)
+	tun := map[string]any{"is": "exposed", "requires": []any{"network-admin", "tun-device"}}
+	values = renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": tun})}, nil))[webValues]
+	assert.Contains(t, values, "  capabilities:\n    - NET_ADMIN\n  devices:\n    - /dev/net/tun\n")
+	bad := map[string]any{"is": "exposed", "requires": []any{"setuid"}}
+	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": bad})}, nil), `org.projectfile.deploy.default.web.trust.requires: helm cannot grant "setuid"`)
 }
 
 func TestRenderRefusesBackupNorm(t *testing.T) {

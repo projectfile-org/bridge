@@ -19,7 +19,7 @@ import (
 
 const (
 	libraryName       = "projectfile"
-	libraryVersion    = "0.4.0"
+	libraryVersion    = "0.5.0"
 	libraryRepository = "oci://kiota.ch/projectfile/charts"
 	kubeVersion       = ">=1.30.0-0"
 	ciPlaceholder     = "ci-placeholder"
@@ -50,6 +50,8 @@ type libValues struct {
 	Test          *libTest              `yaml:"test,omitempty"`
 	GracePeriod   int                   `yaml:"terminationGracePeriodSeconds,omitempty"`
 	Capabilities  []string              `yaml:"capabilities,omitempty"`
+	Devices       []string              `yaml:"devices,omitempty"`
+	Public        *libPublic            `yaml:"public,omitempty"`
 	Routes        map[string]libRoute   `yaml:"routes,omitempty"`
 	NetworkPolicy *libNetworkPolicy     `yaml:"networkPolicy,omitempty"`
 	PodLabels     map[string]string     `yaml:"podLabels,omitempty"`
@@ -124,7 +126,33 @@ func (r libRoute) owed() []string {
 }
 
 type libNetworkPolicy struct {
-	Ingress []libIngress `yaml:"ingress"`
+	Internet bool         `yaml:"internet,omitempty"`
+	Ingress  []libIngress `yaml:"ingress,omitempty"`
+}
+
+// libPublic maps each port the library serves to the internet on its LoadBalancer Service to the number the world dials.
+type libPublic struct {
+	Ports map[string]int `yaml:"ports"`
+}
+
+// policy returns the unit's NetworkPolicy values, creating them on first use.
+func (v *libValues) policy() *libNetworkPolicy {
+	if v.NetworkPolicy == nil {
+		v.NetworkPolicy = &libNetworkPolicy{}
+	}
+	return v.NetworkPolicy
+}
+
+// publish puts a port on the public Service at the number the world dials, false when it is already there at another.
+func (v *libValues) publish(port string, on int) bool {
+	if v.Public == nil {
+		v.Public = &libPublic{Ports: map[string]int{}}
+	}
+	if have, ok := v.Public.Ports[port]; ok && have != on {
+		return false
+	}
+	v.Public.Ports[port] = on
+	return true
 }
 
 type libIngress struct {

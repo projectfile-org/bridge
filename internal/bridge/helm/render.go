@@ -5,6 +5,7 @@
 package helm
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -21,6 +22,8 @@ const (
 	audienceAll  = "everyone"
 	audienceOps  = "operators"
 	audienceUnit = "units"
+	audiencePeer = "peers"
+	needInternet = "internet"
 	worthNone    = "disposable"
 	// addressed marks a setting the library fills from a need's owed address.
 	addressed = "\x00address"
@@ -32,6 +35,9 @@ var shapes = map[string]bool{"singleton": true, "scalable": true, "per-machine":
 
 // capabilities maps each `trust.requires` word to the Linux capability it adds.
 var capabilities = map[string]string{"network-admin": "NET_ADMIN"}
+
+// devices maps each `trust.requires` word to the host character device it mounts.
+var devices = map[string]string{"tun-device": "/dev/net/tun"}
 
 // chart is everything one unit lowers to: the library values and what the operator still owes.
 type chart struct {
@@ -270,11 +276,16 @@ func (l *lowering) health(v *libValues, doc *projectfile.Document, artifact stri
 	v.GracePeriod = int(grace.Seconds())
 }
 
-// trust adds each required power as a capability, failing on a word helm cannot grant.
+// trust adds each required power as a capability or a host device, failing on a word helm cannot grant.
 func (l *lowering) trust(v *libValues, at string, t pfmodel.DeployTrust) {
 	for _, word := range t.Requires {
 		capability, ok := capabilities[word]
-		genlog.Debug("helm: trust power", "unit", v.Component, "power", word, "known", ok)
+		device, isDevice := devices[word]
+		genlog.Debug("helm: trust power", "unit", v.Component, "power", word, "capability", ok, "device", device)
+		if isDevice {
+			v.Devices = append(v.Devices, device)
+			continue
+		}
 		if !ok {
 			l.fail("%s.trust.requires: helm cannot grant %q", at, word)
 			continue
@@ -298,26 +309,35 @@ func (l *lowering) keeps(v *libValues, at string, keeps []pfmodel.DeployKeep) {
 	}
 }
 
-// offers lowers each offer by audience: the client label for units, nothing for operators, an HTTPRoute for a public name.
+// offers lowers each offer by audience: the client label for units, nothing for operators, an HTTPRoute for a public name, the public Service for a nameless public or peer port.
 func (l *lowering) offers(c *chart, at string, artifact pfmodel.Artifact, offers []pfmodel.DeployOffer) {
 	v := &c.values
 	for _, o := range offers {
 		field := at + ".offers." + o.Name
 		port, ok := deployunit.NamedPort(artifact, o.Port)
-		genlog.Debug("helm: offer", "unit", c.unit, "offer", o.Name, "port", o.Port, "to", o.To, "at", o.At)
+		genlog.Debug("helm: offer", "unit", c.unit, "offer", o.Name, "port", o.Port, "to", o.To, "at", o.At, "on", o.On)
 		if !ok {
 			l.fail("%s.port: helm finds no port %q on artifact %q", field, o.Port, artifact.Key)
 			continue
 		}
+		public := o.To == audienceAll || o.To == audiencePeer
 		switch {
+		case o.On != 0 && (!public || o.At != ""):
+			l.fail("%s.on: helm publishes a port number only for a nameless offer to everyone or peers", field)
+			continue
 		case o.To == audienceOps && o.At != "":
 			l.fail("%s.at: helm cannot restrict a public name to operators", field)
 			continue
+		case o.To == audiencePeer && o.At != "":
+			l.fail("%s.at: helm cannot put a public name in front of %s", field, o.To)
+			continue
 		case o.To == audienceAll && o.At != "":
 			l.route(c, o)
-		case o.To == audienceAll:
-			l.fail("%s.to: helm cannot publish a port to %s without a public name yet", field, o.To)
-			continue
+		case public:
+			if !v.publish(o.Port, cmp.Or(o.On, port.Port)) {
+				l.fail("%s.on: helm publishes port %q once, and another offer puts it on %d", field, o.Port, v.Public.Ports[o.Port])
+				continue
+			}
 		case o.To != audienceUnit && o.To != audienceOps:
 			l.fail("%s.to: helm cannot offer to %q yet", field, o.To)
 			continue
@@ -365,10 +385,8 @@ func (l *lowering) route(c *chart, o pfmodel.DeployOffer) {
 		v.Routes = map[string]libRoute{}
 	}
 	v.Routes[o.Name] = r
-	if v.NetworkPolicy == nil {
-		v.NetworkPolicy = &libNetworkPolicy{}
-	}
-	v.NetworkPolicy.Ingress = append(v.NetworkPolicy.Ingress, libIngress{
+	np := v.policy()
+	np.Ingress = append(np.Ingress, libIngress{
 		From:  []map[string]any{{"namespaceSelector": from}},
 		Ports: []map[string]any{{"port": o.Port}},
 	})
@@ -381,6 +399,10 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 	for _, n := range needs {
 		target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
 		genlog.Debug("helm: need", "unit", c.unit, "need", n.Name, "is", n.Is, "fills", len(n.Fills))
+		if n.Is == needInternet {
+			v.policy().Internet = true
+			continue
+		}
 		if !isUnit {
 			l.owedAddress(v, artifact, n, literal)
 			continue

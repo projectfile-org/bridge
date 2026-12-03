@@ -44,6 +44,8 @@ type DeployOffer struct {
 	Port string
 	To   string
 	At   string
+	// On is the port number the world dials, 0 for the artifact's own.
+	On int
 }
 
 // DeployNeed is one thing a unit needs: a capability (or `unit:<name>`), the protocol it dials and the settings it fills, by part.
@@ -251,7 +253,7 @@ func parseOffers(um map[string]any) []DeployOffer {
 	var out []DeployOffer
 	for _, name := range sortedMapKeys(m) {
 		om, _ := m[name].(map[string]any)
-		out = append(out, DeployOffer{Name: name, Port: strVal(om, "port"), To: strVal(om, "to"), At: strVal(om, "at")})
+		out = append(out, DeployOffer{Name: name, Port: strVal(om, "port"), To: strVal(om, "to"), At: strVal(om, "at"), On: intVal(om, "on")})
 	}
 	return out
 }

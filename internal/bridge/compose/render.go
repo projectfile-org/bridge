@@ -5,6 +5,7 @@
 package compose
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -309,15 +310,12 @@ func (l *lowering) offers(s *service, at string, artifact pfmodel.Artifact, offe
 	for _, o := range offers {
 		field := at + ".offers." + o.Name
 		port, ok := deployunit.NamedPort(artifact, o.Port)
-		genlog.Debug("compose: offer", "unit", s.name, "offer", o.Name, "port", o.Port, "to", o.To, "at", o.At, "route", l.route)
+		genlog.Debug("compose: offer", "unit", s.name, "offer", o.Name, "port", o.Port, "to", o.To, "at", o.At, "on", o.On, "route", l.route)
 		if !ok {
 			l.fail("%s.port: compose finds no port %q on artifact %q", field, o.Port, artifact.Key)
 			continue
 		}
-		published := fmt.Sprintf("%d:%d", port.Port, port.Port)
-		if port.Protocol == "udp" {
-			published += "/udp"
-		}
+		published := portMapping(port.Port, port)
 		switch {
 		case o.To == audienceUnit:
 		case o.To == audienceOps && o.At != "":
@@ -329,11 +327,20 @@ func (l *lowering) offers(s *service, at string, artifact pfmodel.Artifact, offe
 			s.labels = appendTraefik(s.labels, s.name+"-"+o.Name, o.At, port.Port)
 			l.joinNetwork(s)
 		case o.To == audienceAll, o.To == audiencePeer:
-			s.ports = append(s.ports, published)
+			s.ports = append(s.ports, portMapping(cmp.Or(o.On, port.Port), port))
 		default:
 			l.fail("%s.to: compose knows no audience %q", field, o.To)
 		}
 	}
+}
+
+// portMapping publishes a container port on a host port, its transport suffixed for UDP.
+func portMapping(host int, port pfmodel.ArtifactPort) string {
+	out := fmt.Sprintf("%d:%d", host, port.Port)
+	if port.Protocol == "udp" {
+		out += "/udp"
+	}
+	return out
 }
 
 // joinNetwork puts a routed service on the network Traefik shares, when the option names one.

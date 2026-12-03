@@ -152,6 +152,13 @@ func TestRenderOffersByAudience(t *testing.T) {
 	assert.Contains(t, body, `traefik.http.services.web-site.loadbalancer.server.port: "8080"`)
 }
 
+func TestRenderPublicPortOn(t *testing.T) {
+	offers := map[string]any{"tunnel": map[string]any{keyPort: "wg", "to": "peers", "on": 443}, offerAdmin: map[string]any{keyPort: portHTTP, "to": "operators"}}
+	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil))
+	assert.Contains(t, body, `- "443:51820/udp"`, "the world dials on, the container keeps its own port")
+	assert.Contains(t, body, `- "127.0.0.1:8080:8080"`, "an operator port keeps its own number")
+}
+
 func TestRenderPublicRoutePortOption(t *testing.T) {
 	offers := map[string]any{offerSite: map[string]any{keyPort: portHTTP, "to": audienceAll, "at": domainExpr}}
 	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{keyPublic: routePort}}}
