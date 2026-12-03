@@ -69,6 +69,10 @@ const (
 	keyImage    = "image"
 	keyRequires = "requires"
 	keyTrust    = "trust"
+	keySettings = "settings"
+	keyCoords   = "coordinates"
+	shapeSolo   = "singleton"
+	protoDocker = "docker"
 )
 
 // doc builds a document with one `app` artifact (an http port, a udp port, two settings), the given units and extras.
@@ -570,6 +574,47 @@ func TestRenderProviderFromItsImagesEntry(t *testing.T) {
 	assert.NotContains(t, provider, `test: ["CMD"`, "health is the image's own HEALTHCHECK")
 	assert.Contains(t, body, "      postgresql:\n        condition: service_healthy\n", "a dependent waits for the image's health")
 	assert.Contains(t, after(t, body, "  web:\n"), "      - source: o9s.postgresql.password\n        target: app.db.password\n")
+}
+
+func engineDoc(t *testing.T, tls any) *projectfile.Document {
+	t.Helper()
+	need := map[string]any{"is": "container-engine", keySpeaks: protoDocker, keyFills: map[string]any{"tls": keyHost}}
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{"engine": need}})}
+	port := map[string]any{keyPort: 2376, keySpeaks: protoDocker, "provides": []any{"container-engine"}}
+	if tls != nil {
+		port["tls"] = tls
+	}
+	entry := map[string]any{
+		keyCoords: "me.dbuho.d9t/dind", keyName: "dind",
+		"artifact": map[string]any{"ports": []any{port}, keySettings: map[string]any{"tls-clients": map[string]any{keyEnv: "D9T_DIND_TLS_CLIENTS"}}},
+		"unit":     map[string]any{"shape": shapeSolo},
+	}
+	return doc(units, map[string]any{
+		pfmodel.ImagesNS:          map[string]any{"D9T_DIND_IMAGE": entry},
+		pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{testConfig: map[string]any{keyProvider: map[string]any{protoDocker: "me.dbuho.d9t/dind"}}}},
+	})
+}
+
+func TestRenderTLSClientMountsWhatTheProviderIssues(t *testing.T) {
+	body := renderString(t, engineDoc(t, map[string]any{"at": "/app/certs/client/{client}", "clients": "tls-clients"}))
+	consumer, provider, _ := strings.Cut(after(t, body, "  web:\n"), "\n  dind:\n")
+	assert.Contains(t, provider, "D9T_DIND_TLS_CLIENTS: \"web\"", "the provider issues certificates for each consumer")
+	assert.Contains(t, provider, "dind-tls-web:/app/certs/client/web", "the provider writes them at its tls path")
+	assert.Contains(t, consumer, "dind-tls-web:/run/tls/engine:ro", "the consumer reads them read-only")
+	assert.Contains(t, consumer, "APP_DB_HOST: \"/run/tls/engine\"", "the tls fill receives the directory")
+	assert.Contains(t, after(t, body, "\nvolumes:\n"), "dind-tls-web:", "the certificate volume is declared")
+}
+
+func TestRenderTLSClientRefusesAPortWithoutTLS(t *testing.T) {
+	_, err := render(engineDoc(t, nil), testConfig)
+	require.ErrorContains(t, err, `needs.engine.fills.tls: no port of unit "dind" issues client certificates`)
+}
+
+func TestRenderTLSClientRefusesAnAddress(t *testing.T) {
+	need := map[string]any{"is": capDatabase, keyFills: map[string]any{"tls": keyHost}}
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
+	_, err := render(foreignDoc(t, units, map[string]any{keyProvider: map[string]any{capDatabase: "db.example.test:5433"}}), testConfig)
+	require.ErrorContains(t, err, "needs.store.fills.tls: compose hands client certificates only from a unit it runs")
 }
 
 func TestRenderProviderBindsAnAddress(t *testing.T) {

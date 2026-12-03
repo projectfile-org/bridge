@@ -87,6 +87,13 @@ type ArtifactPort struct {
 	Speaks string
 	// Provides lists the capabilities a need matches against this port, with Speaks.
 	Provides []string
+	// TLS is the client material this port issues per client, nil when it issues none.
+	TLS *PortTLS
+}
+
+// PortTLS is where a provider writes one client's certificates (`{client}` in At) and the setting listing its clients.
+type PortTLS struct {
+	At, Clients string
 }
 
 // ArtifactSetting is one configuration input: the environment name it is read from, and whether it is a secret.
@@ -191,9 +198,23 @@ func parseArtifactPorts(em map[string]any) []ArtifactPort {
 			Protocol: strVal(pm, "protocol"),
 			Speaks:   strVal(pm, "speaks"),
 			Provides: strListVal(pm, "provides"),
+			TLS:      parsePortTLS(pm),
 		})
 	}
 	return out
+}
+
+// parsePortTLS reads a port's `tls` block; nil when absent or incomplete.
+func parsePortTLS(pm map[string]any) *PortTLS {
+	tm, ok := pm["tls"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	t := PortTLS{At: strVal(tm, "at"), Clients: strVal(tm, "clients")}
+	if t.At == "" || t.Clients == "" {
+		return nil
+	}
+	return &t
 }
 
 // parseArtifactSettings reads an artifact's `settings` map; nil when absent.

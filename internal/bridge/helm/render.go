@@ -590,7 +590,7 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 // owedAddress turns a need filling a plain host, port or protocol setting into a library need whose address the operator owes.
 func (l *lowering) owedAddress(v *libValues, artifact pfmodel.Artifact, n pfmodel.DeployNeed, literal map[string]string) {
 	fills := map[string]string{}
-	for _, part := range []string{"host", "port", "protocol"} {
+	for _, part := range []string{"host", "port", "protocol", keyTLS} {
 		setting, ok := n.Fills[part]
 		set, declared := artifact.Settings[setting]
 		genlog.Debug("helm: need address part", "need", n.Name, "part", part, "setting", setting, "declared", declared, "secret", set.Secret)
@@ -604,6 +604,9 @@ func (l *lowering) owedAddress(v *libValues, artifact pfmodel.Artifact, n pfmode
 		return
 	}
 	need := libNeed{Is: n.Is, Optional: n.Optional, Fills: fills}
+	if _, ok := fills[keyTLS]; ok {
+		need.TLS = &libTLS{}
+	}
 	if len(n.Speaks) > 0 {
 		need.Speaks = n.Speaks[0]
 	}

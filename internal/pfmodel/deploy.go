@@ -76,6 +76,8 @@ type DeployNeed struct {
 	Port int
 	// Bound is the protocol a renderer bound the need to, empty until bound.
 	Bound string
+	// TLS is the bound provider port's client material, nil when it issues none.
+	TLS *PortTLS
 }
 
 // ProtocolValue is what the `protocol` fill writes for the bound protocol: its mapped spelling, else the word itself.

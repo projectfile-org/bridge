@@ -19,7 +19,7 @@ import (
 
 const (
 	libraryName       = "projectfile"
-	libraryVersion    = "0.6.0"
+	libraryVersion    = "0.7.0"
 	libraryRepository = "oci://kiota.ch/projectfile/charts"
 	kubeVersion       = ">=1.30.0-0"
 	ciPlaceholder     = "ci-placeholder"
@@ -33,6 +33,7 @@ const (
 	keyType           = "type"
 	keyNeeds          = "needs"
 	keyAddress        = "address"
+	keyTLS            = "tls"
 	keySpeaks         = "speaks"
 	keyName           = "name"
 )
@@ -111,6 +112,12 @@ type libNeed struct {
 	Optional  bool              `yaml:"optional,omitempty"`
 	Address   string            `yaml:"address"`
 	Fills     map[string]string `yaml:"fills,omitempty"`
+	TLS       *libTLS           `yaml:"tls,omitempty"`
+}
+
+// libTLS names the Secret holding a need's client certificates, owed at install.
+type libTLS struct {
+	Secret string `yaml:"secret"`
 }
 
 type libSecret struct {
@@ -351,9 +358,14 @@ func ciValues(c chart) map[string]any {
 	}
 	needs := map[string]any{}
 	for name, n := range c.values.Needs {
-		if !n.Optional {
-			needs[name] = map[string]any{keyAddress: name + ".example.test:1"}
+		if n.Optional {
+			continue
 		}
+		need := map[string]any{keyAddress: name + ".example.test:1"}
+		if n.TLS != nil {
+			need[keyTLS] = map[string]any{keySecret: name + "-tls"}
+		}
+		needs[name] = need
 	}
 	if len(needs) > 0 {
 		v[keyNeeds] = needs
@@ -395,7 +407,7 @@ func schema(c chart) []byte {
 	var required []string
 	if len(c.secrets) > 0 {
 		props[keySecret] = map[string]any{"anyOf": []any{
-			object([]string{"existing"}, map[string]any{"existing": map[string]any{keyType: "string", "minLength": 1}}),
+			object([]string{"existing"}, map[string]any{"existing": nonEmpty()}),
 			object([]string{keyData}, map[string]any{keyData: object(c.secrets, nil)}),
 		}}
 		required = append(required, keySecret)
@@ -404,15 +416,20 @@ func schema(c chart) []byte {
 	var owedNeeds []string
 	for _, name := range deployunit.SortedKeys(c.values.Needs) {
 		n := c.values.Needs[name]
-		fields := map[string]any{keyAddress: map[string]any{keyType: "string", "minLength": 1}}
+		fields := map[string]any{keyAddress: nonEmpty()}
 		if len(n.Protocols) > 0 {
 			fields[keySpeaks] = map[string]any{"enum": deployunit.SortedKeys(n.Protocols)}
+		}
+		owe := []string{keyAddress}
+		if n.TLS != nil {
+			fields[keyTLS] = object([]string{keySecret}, map[string]any{keySecret: nonEmpty()})
+			owe = append(owe, keyTLS)
 		}
 		if n.Optional {
 			needs[name] = object(nil, fields)
 			continue
 		}
-		needs[name] = object([]string{keyAddress}, fields)
+		needs[name] = object(owe, fields)
 		owedNeeds = append(owedNeeds, name)
 	}
 	if len(needs) > 0 {
@@ -458,6 +475,10 @@ func readme(pf *projectfile.Document, c chart) []byte {
 			what += " speaking `" + n.Speaks + "`"
 		}
 		fmt.Fprintf(&b, "- `projectfile.needs.%s.address`, the `host[:port]` of a %s you run%s.\n", name, what, needNote(n))
+		if n.TLS != nil {
+			owed++
+			fmt.Fprintf(&b, "- `projectfile.needs.%s.tls.secret`, the Secret holding the client certificates it issued for this unit.\n", name)
+		}
 	}
 	for _, name := range deployunit.SortedKeys(c.values.Routes) {
 		for _, key := range c.values.Routes[name].owed() {
@@ -484,4 +505,9 @@ func needNote(n libNeed) string {
 		note += fmt.Sprintf("; set `speaks` to one of %s", strings.Join(deployunit.SortedKeys(n.Protocols), ", "))
 	}
 	return note
+}
+
+// nonEmpty is the schema of a string the operator must supply.
+func nonEmpty() map[string]any {
+	return map[string]any{keyType: "string", "minLength": 1}
 }

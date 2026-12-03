@@ -347,6 +347,16 @@ func TestRenderNeedOwesAnAddress(t *testing.T) {
 	assert.Contains(t, files[".helm/app/README.md"], "- `projectfile.needs.store.address`, the `host[:port]` of a `relational-database` speaking `postgresql` you run.\n")
 }
 
+func TestRenderNeedOwesItsClientCertificates(t *testing.T) {
+	settings := map[string]any{keyHost: map[string]any{keyEnv: "DOCKER_CERT_PATH"}}
+	need := map[string]any{"is": "container-engine", keySpeaks: "docker", keyFills: map[string]any{"tls": keyHost}}
+	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{"engine": need}})}, settings))
+	assert.Contains(t, files[webValues], "      fills:\n        tls: DOCKER_CERT_PATH\n      tls:\n        secret: \"\"\n", "the Secret is owed at install")
+	assert.Contains(t, files[webCI], "    engine:\n      address: engine.example.test:1\n      tls:\n        secret: engine-tls\n")
+	assert.Contains(t, files[webSchema], `"address",`+"\n"+`                "tls"`, "the schema requires the Secret")
+	assert.Contains(t, files[".helm/app/README.md"], "- `projectfile.needs.engine.tls.secret`, the Secret holding the client certificates it issued for this unit.\n")
+}
+
 func TestRenderNeedWithoutAddressPartsOwesNoAddress(t *testing.T) {
 	need := map[string]any{"is": capRelational, keyFills: map[string]any{keyPassword: keyPassword}}
 	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, nil))[webValues]

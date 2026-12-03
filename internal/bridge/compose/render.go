@@ -115,6 +115,12 @@ func (s *service) note(field, why string) {
 	s.why[field] = why
 }
 
+// tlsIssue is one provider port's client material and the consumer units it is issued for, in order.
+type tlsIssue struct {
+	port    pfmodel.PortTLS
+	clients []string
+}
+
 type volume struct {
 	name, why string
 	// fixed is the engine-level name the `volume-prefix` option pins, empty to let compose prefix it with the project.
@@ -142,8 +148,10 @@ type lowering struct {
 	providers map[string]string
 	// volumePrefix pins every named volume to `<prefix>-<name>`, empty for compose's project prefix.
 	volumePrefix string
-	opts         options
-	errs         []error
+	// tls maps each unit issuing client certificates to the consumers it issues them for.
+	tls  map[string]*tlsIssue
+	opts options
+	errs []error
 }
 
 // renderAll returns one compose file per configuration but default, nil when the project declares none.
@@ -184,7 +192,7 @@ func render(pf *projectfile.Document, configuration string) ([]byte, error) {
 		return nil, err
 	}
 	opts := optionsFor(pf, configuration)
-	l := &lowering{pf: pf, config: configuration, at: labelPrefix + configuration + ".", route: routeOption(opts), network: opts.str("network"), size: opts.str("size"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]string{}, providers: map[string]string{}, volumePrefix: opts.str("volume-prefix"), opts: opts}
+	l := &lowering{pf: pf, config: configuration, at: labelPrefix + configuration + ".", route: routeOption(opts), network: opts.str("network"), size: opts.str("size"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]string{}, providers: map[string]string{}, tls: map[string]*tlsIssue{}, volumePrefix: opts.str("volume-prefix"), opts: opts}
 	for _, a := range artifacts {
 		l.artifacts[a.Key] = a
 	}
@@ -194,6 +202,7 @@ func render(pf *projectfile.Document, configuration string) ([]byte, error) {
 	for _, u := range units {
 		l.units[u.Name] = u
 	}
+	l.collectTLS(units)
 	l.imageWhy = opts.key("image")
 	if l.image = opts.str("image"); l.image == "" {
 		l.image, l.imageWhy = deployunit.PrimaryRef(pf), "primary ref of "+pfmodel.SinksExtensionNS
@@ -575,6 +584,7 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 	filled := map[string]string{}
 	shared := map[string]string{}
 	mounted := map[string]bool{}
+	l.tlsIssuer(s, at, artifact, literal)
 	for _, n := range needs {
 		target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
 		genlog.Debug("compose: need", "unit", s.name, "need", n.Name, "is", n.Is, "fills", len(n.Fills))
@@ -598,6 +608,9 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 		}
 		if setting, ok := n.Fills["port"]; ok {
 			l.unitPort(at+".needs."+n.Name+".fills.port", n, setting, literal)
+		}
+		if setting, ok := n.Fills["tls"]; ok {
+			l.tlsClient(s, target, n.Name, setting, literal, from)
 		}
 		for secret, setting := range l.sharedSecrets(target, n.Fills) {
 			shared[setting] = secret
@@ -645,6 +658,93 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 			l.secrets[secret] = cmp.Or(l.secrets[secret], key+".secrets")
 		}
 	}
+}
+
+// collectTLS records, for each unit issuing client certificates, the consumers whose needs fill a `tls` part, and their volumes.
+func (l *lowering) collectTLS(units []pfmodel.DeployUnit) {
+	for _, u := range units {
+		for _, n := range u.Needs {
+			if _, ok := n.Fills["tls"]; !ok || n.Is == droppedNeed {
+				continue
+			}
+			at := l.at + u.Name + ".needs." + n.Name + ".fills.tls"
+			target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
+			t := cmp.Or(n.TLS, l.portTLS(target))
+			genlog.Debug("compose: tls client", "unit", u.Name, "need", n.Name, "target", target, "unit-bound", isUnit, "issues", t != nil)
+			switch {
+			case !isUnit:
+				l.fail("%s: compose hands client certificates only from a unit it runs, not from %q", at, n.Is)
+				continue
+			case t == nil:
+				l.fail("%s: no port of unit %q issues client certificates", at, target)
+				continue
+			}
+			issue := l.tls[target]
+			if issue == nil {
+				issue = &tlsIssue{port: *t}
+				l.tls[target] = issue
+			}
+			issue.clients = append(issue.clients, u.Name)
+			name := tlsVolume(target, u.Name)
+			v := volume{name: name, why: at, labels: []pair{{labelPrefix + "worth", "rebuildable"}}}
+			if l.volumePrefix != "" {
+				v.fixed = l.volumePrefix + "-" + name
+			}
+			l.volumes = append(l.volumes, v)
+		}
+	}
+}
+
+// portTLS is the client material of the first port of a unit's artifact that issues any, nil when none does.
+func (l *lowering) portTLS(unit string) *pfmodel.PortTLS {
+	u, ok := l.units[unit]
+	if !ok {
+		return nil
+	}
+	_, artifact, _, err := l.owner(u.Runs)
+	if err != nil {
+		return nil
+	}
+	for _, p := range artifact.Ports {
+		if p.TLS != nil {
+			return p.TLS
+		}
+	}
+	return nil
+}
+
+// tlsVolume names the volume one provider writes a consumer's client certificates to.
+func tlsVolume(provider, consumer string) string {
+	return provider + "-tls-" + consumer
+}
+
+// tlsIssuer lists the unit's TLS consumers in its clients setting and mounts each one's volume where it writes their certificates.
+func (l *lowering) tlsIssuer(s *service, at string, artifact pfmodel.Artifact, literal map[string]string) {
+	issue := l.tls[s.name]
+	if issue == nil {
+		return
+	}
+	genlog.Debug("compose: tls issuer", "unit", s.name, "clients", issue.clients, "setting", issue.port.Clients)
+	if _, ok := artifact.Settings[issue.port.Clients]; !ok {
+		l.fail("%s: artifact %q declares no setting %q for its tls clients", at, artifact.Key, issue.port.Clients)
+		return
+	}
+	literal[issue.port.Clients] = strings.Join(issue.clients, " ")
+	for _, client := range issue.clients {
+		mount := tlsVolume(s.name, client) + ":" + strings.ReplaceAll(issue.port.At, "{client}", client)
+		s.volumes = append(s.volumes, mount)
+		s.note("volumes:"+mount, "tls client "+client)
+	}
+}
+
+// tlsClient mounts the certificates a provider issued for this unit read-only and fills the setting with their directory.
+func (l *lowering) tlsClient(s *service, target, need, setting string, literal map[string]string, from string) {
+	dir := "/run/tls/" + need
+	mount := tlsVolume(target, s.name) + ":" + dir + ":ro"
+	genlog.Debug("compose: tls mount", "unit", s.name, "need", need, "dir", dir)
+	s.volumes = append(s.volumes, mount)
+	s.note("volumes:"+mount, from+"."+need+".fills.tls")
+	literal[setting] = dir
 }
 
 // secretMount is the short form when the file keeps its name, else the long form mounting source under the consumer's own name.
@@ -788,6 +888,7 @@ func startProvider(pf *projectfile.Document, n *pfmodel.DeployNeed, owner, key, 
 		return "", pfmodel.DeployUnit{}, fmt.Errorf("%s: %s provides no %s speaking %q for need %s.%s", at, coords, n.Is, strings.Join(wanted.Speaks, " or "), owner, n.Name)
 	}
 	n.Port = port.Port
+	n.TLS = port.TLS
 	n.Bound = boundProtocol(*n, key, port.Speaks)
 	name := path.Base(coords)
 	if n.Dedicated {
