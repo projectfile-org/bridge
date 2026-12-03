@@ -572,6 +572,9 @@ func startProvider(pf *projectfile.Document, n *pfmodel.DeployNeed, owner, key, 
 	n.Port = port.Port
 	n.Bound = boundProtocol(*n, key, port.Speaks)
 	name := path.Base(coords)
+	if n.Dedicated {
+		name += "-" + n.Name
+	}
 	unit, err := pfmodel.ForeignDeployUnit(pf, name, coords)
 	if err != nil {
 		return "", pfmodel.DeployUnit{}, fmt.Errorf("%s: %w", at, err)

@@ -54,7 +54,9 @@ type DeployNeed struct {
 	Speaks []string
 	// Optional drops an unbound need: the unit then runs on a store of its own.
 	Optional bool
-	Fills    map[string]string
+	// Dedicated gives a started provider to this need alone, named `<provider>-<need>`.
+	Dedicated bool
+	Fills     map[string]string
 	// ProtocolAs maps a bound protocol word to the value the `protocol` fill writes.
 	ProtocolAs map[string]string
 	// Port is the provider port a renderer bound the need to, 0 until bound.
@@ -297,6 +299,7 @@ func parseNeed(name string, nm map[string]any) DeployNeed {
 		n.Speaks = []string{word}
 	}
 	n.Optional, _ = nm["optional"].(bool)
+	n.Dedicated, _ = nm["dedicated"].(bool)
 	fills, _ := nm["fills"].(map[string]any)
 	for part, v := range fills {
 		switch value := v.(type) {
@@ -309,7 +312,7 @@ func parseNeed(name string, nm map[string]any) DeployNeed {
 			genlog.Warn("ignored a fill that is neither a setting nor {setting, as}", "need", name, "part", part)
 		}
 	}
-	genlog.Debug("deploy need", "need", name, "is", n.Is, "speaks", n.Speaks, "optional", n.Optional, "fills", len(n.Fills))
+	genlog.Debug("deploy need", "need", name, "is", n.Is, "speaks", n.Speaks, "optional", n.Optional, "dedicated", n.Dedicated, "fills", len(n.Fills))
 	return n
 }
 

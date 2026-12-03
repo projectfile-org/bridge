@@ -457,6 +457,16 @@ func TestRenderProviderMeetsACapability(t *testing.T) {
 	assert.NotContains(t, body, "  internet:\n", "a capability with no provider stays a need")
 }
 
+func TestRenderProviderDedicatedNeedGetsItsOwnUnit(t *testing.T) {
+	queue := map[string]any{"is": capDatabase, "dedicated": true, keyFills: map[string]any{keyHost: keyHost}}
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase, "queue": queue}})}
+	body := renderString(t, foreignDoc(t, units, map[string]any{keyProvider: map[string]any{capDatabase: dbCoords}}))
+	assert.Contains(t, body, "\n  postgresql:\n", "a shared need keeps the provider's own name")
+	assert.Contains(t, body, "\n  postgresql-queue:\n", "a dedicated need gets <provider>-<need>")
+	assert.Contains(t, body, "APP_DB_HOST: \"postgresql-queue\"", "a host fill names the dedicated unit")
+	assert.Contains(t, body, "postgresql-queue-data:/app/data/db", "a dedicated unit keeps its own volume")
+}
+
 func TestRenderProviderFailsNamingTheOption(t *testing.T) {
 	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase}})}
 	_, err := render(foreignDoc(t, units, map[string]any{keyProvider: map[string]any{capDatabase: "me.dbuho.o9s/mariadb"}}), testConfig)
