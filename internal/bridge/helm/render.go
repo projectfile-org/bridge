@@ -384,8 +384,16 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 	for _, n := range needs {
 		target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
 		genlog.Debug("helm: need", "unit", c.unit, "need", n.Name, "is", n.Is, "fills", len(n.Fills))
+		if !isUnit && n.Optional {
+			genlog.Info("helm: optional need owes nothing, its settings stay unset", "unit", c.unit, "need", n.Name)
+			for _, setting := range n.Fills {
+				literal[setting] = addressed
+			}
+			continue
+		}
 		if !isUnit {
 			l.owedAddress(v, artifact, n, literal)
+			l.preferredProtocol(n, literal)
 			continue
 		}
 		if v.PodLabels == nil {
@@ -419,6 +427,17 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 	}
 }
 
+// preferredProtocol fills the protocol setting with the need's first protocol, the one an operator's address is expected to speak.
+func (l *lowering) preferredProtocol(n pfmodel.DeployNeed, literal map[string]string) {
+	setting, ok := n.Fills["protocol"]
+	genlog.Debug("helm: need protocol", "need", n.Name, "setting", setting, "speaks", n.Speaks)
+	if !ok || len(n.Speaks) == 0 {
+		return
+	}
+	n.Bound = n.Speaks[0]
+	literal[setting] = n.ProtocolValue()
+}
+
 // owedAddress turns a need filling a plain host or port setting into a library need whose address the operator owes.
 func (l *lowering) owedAddress(v *libValues, artifact pfmodel.Artifact, n pfmodel.DeployNeed, literal map[string]string) {
 	fills := map[string]string{}
@@ -438,7 +457,7 @@ func (l *lowering) owedAddress(v *libValues, artifact pfmodel.Artifact, n pfmode
 	if v.Needs == nil {
 		v.Needs = map[string]libNeed{}
 	}
-	v.Needs[n.Name] = libNeed{Is: n.Is, Speaks: n.Speaks, Fills: fills}
+	v.Needs[n.Name] = libNeed{Is: n.Is, Speaks: strings.Join(n.Speaks, " or "), Fills: fills}
 }
 
 // mebibytes spells a MiB count the way Kubernetes reads it: whole GiB as `Gi`, else `Mi`.

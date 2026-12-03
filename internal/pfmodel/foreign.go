@@ -167,7 +167,7 @@ func Fits(a Artifact, n DeployNeed) bool {
 // FittingPort is the first port of an artifact that meets a need, as Fits judges it.
 func FittingPort(a Artifact, n DeployNeed) (ArtifactPort, bool) {
 	for _, p := range a.Ports {
-		speaks := n.Speaks == "" || p.Speaks == "" || p.Speaks == n.Speaks
+		speaks := len(n.Speaks) == 0 || p.Speaks == "" || slices.Contains(n.Speaks, p.Speaks)
 		provides := len(p.Provides) == 0 || slices.Contains(p.Provides, n.Is)
 		genlog.Debug("provider port", "artifact", a.Key, "port", p.Port, "speaks", p.Speaks, "provides", p.Provides, "need", n.Name, "is", n.Is, "wants", n.Speaks)
 		if !speaks || !provides {

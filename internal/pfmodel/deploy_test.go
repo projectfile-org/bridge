@@ -167,3 +167,27 @@ func TestStopGrace(t *testing.T) {
 	zero, _ := pfmodel.StopGrace(&projectfile.Document{Extensions: map[string]any{pfmodel.HealthExtensionNS: map[string]any{keyStopTimeout: "PT0S"}}}, "app")
 	assert.Equal(t, pfmodel.StopGraceMargin, zero, "a zero timeout still gets the margin")
 }
+
+func TestGetDeployUnitsNeedProtocols(t *testing.T) {
+	protocol := map[string]any{"setting": "db-type", "as": map[string]any{"postgresql": "postgres"}}
+	fills := map[string]any{"host": "db-host", "protocol": protocol}
+	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.DeployExtensionNS: map[string]any{pfmodel.DeployDefault: map[string]any{
+		"a": map[string]any{keyRuns: "x", "needs": map[string]any{
+			"one":  map[string]any{"is": capRelational, "speaks": "postgresql"},
+			"many": map[string]any{"is": capRelational, "speaks": []any{"postgresql", "mysql"}, "optional": true, "fills": fills},
+		}},
+	}}}}
+	units, err := pfmodel.GetDeployUnits(doc, pfmodel.DeployDefault)
+	require.NoError(t, err)
+	many, one := units[0].Needs[0], units[0].Needs[1]
+	assert.Equal(t, []string{"postgresql"}, one.Speaks, "one protocol word reads as a list of one")
+	assert.False(t, one.Optional, "absent optional is false")
+	assert.Equal(t, []string{"postgresql", "mysql"}, many.Speaks, "a list keeps its preference order")
+	assert.True(t, many.Optional)
+	assert.Equal(t, map[string]string{"host": "db-host", "protocol": "db-type"}, many.Fills, "the object form names its setting")
+	many.Bound = "postgresql"
+	assert.Equal(t, "postgres", many.ProtocolValue(), "a mapped protocol takes its spelling")
+	many.Bound = "mysql"
+	assert.Equal(t, "mysql", many.ProtocolValue(), "an unmapped protocol passes as is")
+	assert.Contains(t, fills, "protocol", "parsing never mutates the document")
+}

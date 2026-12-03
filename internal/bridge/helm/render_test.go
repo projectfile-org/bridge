@@ -490,3 +490,26 @@ func TestRenderForeignUnitChart(t *testing.T) {
 	assert.Contains(t, values, "router-ready", "probes come from the owner")
 	assert.Contains(t, readme, "I2P router", "the owner's artifact describes the chart")
 }
+
+func TestRenderOptionalNeedOwesNothing(t *testing.T) {
+	settings := map[string]any{
+		keyHost:     map[string]any{keyEnv: "APP_DB_HOST"},
+		keyPassword: map[string]any{keyEnv: "APP_DB_PASSWORD", "secret": true},
+	}
+	need := map[string]any{"is": "relational-database", "optional": true, keyFills: map[string]any{keyHost: keyHost, keyPassword: keyPassword}}
+	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))[webValues]
+	assert.NotContains(t, values, "needs:", "an optional need requires no address at install")
+	assert.NotContains(t, values, "app.db.password", "nor a secret it fills")
+}
+
+func TestRenderNeedProtocolIsThePreferredOne(t *testing.T) {
+	settings := map[string]any{
+		keyHost: map[string]any{keyEnv: "APP_DB_HOST"},
+		"type":  map[string]any{keyEnv: "APP_DB_TYPE"},
+	}
+	protocol := map[string]any{"setting": "type", "as": map[string]any{"postgresql": "postgres"}}
+	need := map[string]any{"is": "relational-database", "speaks": []any{"postgresql", "mysql"}, keyFills: map[string]any{keyHost: keyHost, "protocol": protocol}}
+	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))[webValues]
+	assert.Contains(t, values, "    - name: APP_DB_TYPE\n      value: postgres\n", "the address is expected to speak the first protocol, in its mapped spelling")
+	assert.Contains(t, values, "      speaks: postgresql or mysql\n", "the owed address names every protocol it may speak")
+}
