@@ -21,6 +21,12 @@ import (
 )
 
 const (
+	keyProtocol = "protocol"
+	unitDB      = "unit:db"
+	protoMySQL  = "mysql"
+)
+
+const (
 	keyCompose  = "compose"
 	keyCommand  = "command"
 	testImage   = "registry.test/o/app:latest"
@@ -63,8 +69,8 @@ func doc(units map[string]any, extra map[string]any) *projectfile.Document {
 		pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{
 			"kind": "service",
 			"ports": []any{
-				map[string]any{keyPort: 8080, keyName: portHTTP, "protocol": "tcp", keySpeaks: portHTTP},
-				map[string]any{keyPort: 51820, keyName: "wg", "protocol": "udp"},
+				map[string]any{keyPort: 8080, keyName: portHTTP, keyProtocol: "tcp", keySpeaks: portHTTP},
+				map[string]any{keyPort: 51820, keyName: "wg", keyProtocol: "udp"},
 			},
 			"settings": map[string]any{
 				keyPassword: map[string]any{keyEnv: "APP_DB_PASSWORD", "secret": true},
@@ -142,7 +148,7 @@ func TestRenderShapes(t *testing.T) {
 func TestRenderOffersByAudience(t *testing.T) {
 	offers := map[string]any{
 		offerSite:  map[string]any{keyPort: portHTTP, "to": audienceAll, "at": "${public-domain}"},
-		offerAdmin: map[string]any{keyPort: portHTTP, "to": "operators"},
+		offerAdmin: map[string]any{keyPort: portHTTP, "to": audienceOps},
 		"tunnel":   map[string]any{keyPort: "wg", "to": "peers"},
 		"private":  map[string]any{keyPort: portHTTP, "to": "units"},
 	}
@@ -155,7 +161,7 @@ func TestRenderOffersByAudience(t *testing.T) {
 }
 
 func TestRenderPublicPortOn(t *testing.T) {
-	offers := map[string]any{"tunnel": map[string]any{keyPort: "wg", "to": "peers", "on": 443}, offerAdmin: map[string]any{keyPort: portHTTP, "to": "operators"}}
+	offers := map[string]any{"tunnel": map[string]any{keyPort: "wg", "to": "peers", "on": 443}, offerAdmin: map[string]any{keyPort: portHTTP, "to": audienceOps}}
 	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil))
 	assert.Contains(t, body, `- "443:51820/udp"`, "the world dials on, the container keeps its own port")
 	assert.Contains(t, body, `- "127.0.0.1:8080:8080"`, "an operator port keeps its own number")
@@ -170,7 +176,7 @@ func TestRenderPublicRoutePortOption(t *testing.T) {
 }
 
 func TestRenderRefusesOperatorPublicName(t *testing.T) {
-	offers := map[string]any{offerAdmin: map[string]any{keyPort: portHTTP, "to": "operators", "at": domainExpr}}
+	offers := map[string]any{offerAdmin: map[string]any{keyPort: portHTTP, "to": audienceOps, "at": domainExpr}}
 	_, err := render(doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil), testConfig)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "org.projectfile.deploy.example.web.offers.admin.at: compose cannot restrict")
@@ -194,7 +200,7 @@ func TestRenderSettingsAndUnitNeeds(t *testing.T) {
 		"db":    unit(nil),
 		"setup": unit(map[string]any{keyShape: "once"}),
 		unitWeb: unit(map[string]any{keyNeeds: map[string]any{
-			needStore: map[string]any{"is": "unit:db", keyFills: map[string]any{keyHost: keyHost}},
+			needStore: map[string]any{"is": unitDB, keyFills: map[string]any{keyHost: keyHost}},
 			"migrate": "unit:setup",
 		}}),
 	}
@@ -209,7 +215,7 @@ func TestRenderSettingsAndUnitNeeds(t *testing.T) {
 func TestRenderRefusesKnownValueIntoSecret(t *testing.T) {
 	units := map[string]any{
 		"db":    unit(nil),
-		unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: map[string]any{"is": "unit:db", keyFills: map[string]any{keyHost: keyPassword}}}}),
+		unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: map[string]any{"is": unitDB, keyFills: map[string]any{keyHost: keyPassword}}}}),
 	}
 	_, err := render(doc(units, nil), testConfig)
 	require.Error(t, err)
@@ -564,9 +570,9 @@ func TestRenderProviderFallsBackToTheCapability(t *testing.T) {
 }
 
 func TestRenderProviderRefusesAnotherProtocol(t *testing.T) {
-	need := map[string]any{"is": capDatabase, keySpeaks: "mysql"}
+	need := map[string]any{"is": capDatabase, keySpeaks: protoMySQL}
 	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
-	_, err := render(ownerDoc(t, typedOwner, units, map[string]any{keyProvider: map[string]any{"mysql": dbCoords}}), testConfig)
+	_, err := render(ownerDoc(t, typedOwner, units, map[string]any{keyProvider: map[string]any{protoMySQL: dbCoords}}), testConfig)
 	require.ErrorContains(t, err, `providers.mysql: me.dbuho.o9s/postgresql provides no relational-database speaking "mysql" for need web.store`)
 }
 
@@ -578,7 +584,7 @@ func TestRenderProviderFillsItsPort(t *testing.T) {
 }
 
 func TestRenderUnitNeedPortUnknown(t *testing.T) {
-	need := map[string]any{"is": "unit:db", keyFills: map[string]any{keyPort: keyHost}}
+	need := map[string]any{"is": unitDB, keyFills: map[string]any{keyPort: keyHost}}
 	units := map[string]any{"db": unit(nil), unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
 	_, err := render(doc(units, nil), testConfig)
 	require.ErrorContains(t, err, `needs.store.fills.port: compose cannot tell which port of "unit:db" the need dials`)
@@ -586,7 +592,7 @@ func TestRenderUnitNeedPortUnknown(t *testing.T) {
 
 func TestRenderProviderTakesTheFirstProtocolItCanBind(t *testing.T) {
 	protocol := map[string]any{"setting": keyHost, "as": map[string]any{protoPG: "postgres"}}
-	need := map[string]any{"is": capDatabase, keySpeaks: []any{"mysql", protoPG}, keyFills: map[string]any{"protocol": protocol}}
+	need := map[string]any{"is": capDatabase, keySpeaks: []any{protoMySQL, protoPG}, keyFills: map[string]any{keyProtocol: protocol}}
 	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
 	body := renderString(t, ownerDoc(t, typedOwner, units, map[string]any{keyProvider: map[string]any{protoPG: dbCoords}}))
 	assert.Contains(t, body, "\n  postgresql:\n", "the second protocol binds when the first has no provider")
@@ -594,9 +600,9 @@ func TestRenderProviderTakesTheFirstProtocolItCanBind(t *testing.T) {
 }
 
 func TestRenderProviderPrefersTheFirstProtocol(t *testing.T) {
-	need := map[string]any{"is": capDatabase, keySpeaks: []any{"mysql", protoPG}, keyFills: map[string]any{"protocol": keyHost}}
+	need := map[string]any{"is": capDatabase, keySpeaks: []any{protoMySQL, protoPG}, keyFills: map[string]any{keyProtocol: keyHost}}
 	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
-	providers := map[string]any{protoPG: dbCoords, "mysql": "db.example.test:3306"}
+	providers := map[string]any{protoPG: dbCoords, protoMySQL: "db.example.test:3306"}
 	body := renderString(t, ownerDoc(t, typedOwner, units, map[string]any{keyProvider: providers}))
 	assert.Contains(t, body, "APP_DB_HOST: \"mysql\"", "an unmapped protocol passes as is")
 	assert.NotContains(t, body, "image: ${O9S_POSTGRESQL_IMAGE}", "the less preferred provider never starts")

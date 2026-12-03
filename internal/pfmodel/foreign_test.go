@@ -111,10 +111,10 @@ func providerEntry(t *testing.T) (*projectfile.Document, *int) {
 	return &projectfile.Document{Extensions: map[string]any{pfmodel.ImagesNS: map[string]any{"O9S_VALKEY_IMAGE": map[string]any{
 		keyName: "valkey", keyCoordinates: "me.dbuho.o9s/valkey", keyProjectfile: srv.URL + "/private.yaml",
 		"artifact": map[string]any{
-			"ports":    []any{map[string]any{keyName: protoResp, "port": 6379, "speaks": protoResp, "provides": []any{capCache}}},
+			"ports":    []any{map[string]any{keyName: protoResp, "port": 6379, keySpeaks: protoResp, "provides": []any{capCache}}},
 			"settings": map[string]any{keyPassword: map[string]any{keyEnv: "O9S_VLKY_PASSWORD", "secret": true}},
 		},
-		"unit": map[string]any{"shape": shapeSingleton, keySize: "tiny", "needs": map[string]any{"peers": "internet"}},
+		"unit": map[string]any{"shape": shapeSingleton, keySize: "tiny", keyNeeds: map[string]any{"peers": "internet"}},
 	}}}}, &reads
 }
 

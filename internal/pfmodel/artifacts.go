@@ -145,7 +145,7 @@ func parseArtifact(name string, em map[string]any) Artifact {
 		Ports:           parseArtifactPorts(em),
 		Settings:        parseArtifactSettings(em),
 		Secrets:         strListVal(em, "secrets"),
-		Architecture:   strListVal(em, "architecture"),
+		Architecture:    strListVal(em, "architecture"),
 		OperatingSystem: strListVal(em, "operating-system"),
 	}
 }

@@ -24,6 +24,18 @@ import (
 )
 
 const (
+	capRelational = "relational-database"
+	keyRequires   = "requires"
+	keyProtocol   = "protocol"
+	envDBHost     = "APP_DB_HOST"
+	envDBPassword = "APP_DB_PASSWORD"
+	protoPostgres = "postgresql"
+	trustExposed  = "exposed"
+	keyTrust      = "trust"
+	nameVPN       = "vpn"
+)
+
+const (
 	keyName     = "name"
 	keyShape    = "shape"
 	keyRuns     = "runs"
@@ -55,7 +67,7 @@ const (
 // doc builds a document at version 1.2.3 with one `app` artifact (an http port, a udp port, a secret password setting) and the given units.
 func doc(units map[string]any, settings map[string]any) *projectfile.Document {
 	if settings == nil {
-		settings = map[string]any{keyPassword: map[string]any{keyEnv: "APP_DB_PASSWORD", "secret": true}}
+		settings = map[string]any{keyPassword: map[string]any{keyEnv: envDBPassword, keySecret: true}}
 	}
 	exts := map[string]any{
 		pfmodel.SinksExtensionNS: map[string]any{"r": map[string]any{"ref": "registry.test:5000/${path}:${tag}", "role": "primary"}},
@@ -63,8 +75,8 @@ func doc(units map[string]any, settings map[string]any) *projectfile.Document {
 		pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{
 			"kind": "service", "summary": "App server",
 			"ports": []any{
-				map[string]any{keyPort: 8080, keyName: portHTTP, "protocol": "tcp", "speaks": portHTTP},
-				map[string]any{keyPort: 51820, keyName: "wg", "protocol": "udp"},
+				map[string]any{keyPort: 8080, keyName: portHTTP, keyProtocol: "tcp", keySpeaks: portHTTP},
+				map[string]any{keyPort: 51820, keyName: "wg", keyProtocol: "udp"},
 			},
 			"settings": settings,
 		}},
@@ -243,7 +255,7 @@ func TestRenderPublicPorts(t *testing.T) {
 	offers := map[string]any{
 		"admin":  map[string]any{keyPort: portHTTP, "to": audienceOps},
 		"tunnel": map[string]any{keyPort: "wg", "to": audiencePeer},
-		"vpn":    map[string]any{keyPort: "wg", "to": audienceAll},
+		nameVPN:  map[string]any{keyPort: "wg", "to": audienceAll},
 	}
 	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil))[webValues]
 	assert.Contains(t, values, "  public:\n    ports:\n      wg: 51820\n", "a peer and a public offer of one port publish it once, at its own number")
@@ -254,13 +266,13 @@ func TestRenderPublicPorts(t *testing.T) {
 
 func TestRenderPublicPortOn(t *testing.T) {
 	for _, on := range []int{1, 65535} {
-		offers := map[string]any{"vpn": map[string]any{keyPort: "wg", "to": audienceAll, "on": on}}
+		offers := map[string]any{nameVPN: map[string]any{keyPort: "wg", "to": audienceAll, "on": on}}
 		values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers})}, nil))[webValues]
 		assert.Contains(t, values, fmt.Sprintf("  public:\n    ports:\n      wg: %d\n", on))
 	}
 	clash := map[string]any{
 		"tunnel": map[string]any{keyPort: "wg", "to": audiencePeer},
-		"vpn":    map[string]any{keyPort: "wg", "to": audienceAll, "on": 443},
+		nameVPN:  map[string]any{keyPort: "wg", "to": audienceAll, "on": 443},
 	}
 	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: clash})}, nil), `helm publishes port "wg" once, and another offer puts it on`)
 	for _, offer := range []map[string]any{
@@ -282,7 +294,7 @@ func TestRenderNeedInternet(t *testing.T) {
 }
 
 func TestRenderUnitNeeds(t *testing.T) {
-	settings := map[string]any{keyHost: map[string]any{keyEnv: "APP_DB_HOST"}}
+	settings := map[string]any{keyHost: map[string]any{keyEnv: envDBHost}}
 	units := map[string]any{
 		"db":    unit(nil),
 		unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: map[string]any{"is": "unit:db", keyFills: map[string]any{keyHost: keyHost}}}}),
@@ -299,12 +311,12 @@ func TestRenderUnitNeeds(t *testing.T) {
 
 func TestRenderNeedOwesAnAddress(t *testing.T) {
 	settings := map[string]any{
-		keyHost:     map[string]any{keyEnv: "APP_DB_HOST"},
+		keyHost:     map[string]any{keyEnv: envDBHost},
 		keyPort:     map[string]any{keyEnv: "APP_DB_PORT"},
-		keyPassword: map[string]any{keyEnv: "APP_DB_PASSWORD", "secret": true},
+		keyPassword: map[string]any{keyEnv: envDBPassword, keySecret: true},
 	}
 	fills := map[string]any{keyHost: keyHost, keyPort: keyPort, keyPassword: keyPassword}
-	need := map[string]any{"is": "relational-database", "speaks": "postgresql", keyFills: fills}
+	need := map[string]any{"is": capRelational, keySpeaks: protoPostgres, keyFills: fills}
 	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))
 	assert.Contains(t, files[webValues], "  needs:\n    store:\n      is: relational-database\n      speaks: postgresql\n      address: \"\"\n      fills:\n        host: APP_DB_HOST\n        port: APP_DB_PORT\n")
 	assert.NotContains(t, files[webValues], "env:", "host and port come from the owed address, not a literal")
@@ -315,7 +327,7 @@ func TestRenderNeedOwesAnAddress(t *testing.T) {
 }
 
 func TestRenderNeedWithoutAddressPartsOwesNoAddress(t *testing.T) {
-	need := map[string]any{"is": "relational-database", keyFills: map[string]any{keyPassword: keyPassword}}
+	need := map[string]any{"is": capRelational, keyFills: map[string]any{keyPassword: keyPassword}}
 	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, nil))[webValues]
 	assert.NotContains(t, values, "needs:", "a need filling only a secret owes no address")
 }
@@ -336,14 +348,14 @@ func TestRenderRefusesKnownValueIntoSecret(t *testing.T) {
 }
 
 func TestRenderTrust(t *testing.T) {
-	trust := map[string]any{"is": "exposed", "requires": []any{"network-admin"}}
-	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": trust})}, nil))[webValues]
+	trust := map[string]any{"is": trustExposed, keyRequires: []any{"network-admin"}}
+	values := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: trust})}, nil))[webValues]
 	assert.Contains(t, values, "  capabilities:\n    - NET_ADMIN\n")
-	tun := map[string]any{"is": "exposed", "requires": []any{"network-admin", "tun-device"}}
-	values = renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": tun})}, nil))[webValues]
+	tun := map[string]any{"is": trustExposed, keyRequires: []any{"network-admin", "tun-device"}}
+	values = renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: tun})}, nil))[webValues]
 	assert.Contains(t, values, "  capabilities:\n    - NET_ADMIN\n  devices:\n    - /dev/net/tun\n")
-	bad := map[string]any{"is": "exposed", "requires": []any{"setuid"}}
-	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": bad})}, nil), `org.projectfile.deploy.default.web.trust.requires: helm cannot grant "setuid"`)
+	bad := map[string]any{"is": trustExposed, keyRequires: []any{"setuid"}}
+	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: bad})}, nil), `org.projectfile.deploy.default.web.trust.requires: helm cannot grant "setuid"`)
 }
 
 func TestRenderRefusesBackupNorm(t *testing.T) {
@@ -549,10 +561,10 @@ func TestRenderForeignUnitChart(t *testing.T) {
 
 func TestRenderOptionalNeedOwesNothing(t *testing.T) {
 	settings := map[string]any{
-		keyHost:     map[string]any{keyEnv: "APP_DB_HOST"},
-		keyPassword: map[string]any{keyEnv: "APP_DB_PASSWORD", "secret": true},
+		keyHost:     map[string]any{keyEnv: envDBHost},
+		keyPassword: map[string]any{keyEnv: envDBPassword, keySecret: true},
 	}
-	need := map[string]any{"is": "relational-database", "optional": true, keyFills: map[string]any{keyHost: keyHost, keyPassword: keyPassword}}
+	need := map[string]any{"is": capRelational, "optional": true, keyFills: map[string]any{keyHost: keyHost, keyPassword: keyPassword}}
 	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))
 	values := files[webValues]
 	assert.Contains(t, values, "    store:\n      is: relational-database\n      optional: true\n      address: \"\"\n      fills:\n        host: APP_DB_HOST\n", "an operator may still bind it")
@@ -566,11 +578,11 @@ func TestRenderOptionalNeedOwesNothing(t *testing.T) {
 
 func TestRenderNeedProtocolIsTheOperatorsChoice(t *testing.T) {
 	settings := map[string]any{
-		keyHost: map[string]any{keyEnv: "APP_DB_HOST"},
+		keyHost: map[string]any{keyEnv: envDBHost},
 		"type":  map[string]any{keyEnv: "APP_DB_TYPE"},
 	}
-	protocol := map[string]any{"setting": "type", "as": map[string]any{"postgresql": "postgres"}}
-	need := map[string]any{"is": "relational-database", "speaks": []any{"postgresql", "mysql"}, keyFills: map[string]any{keyHost: keyHost, "protocol": protocol}}
+	protocol := map[string]any{"setting": "type", "as": map[string]any{protoPostgres: "postgres"}}
+	need := map[string]any{"is": capRelational, keySpeaks: []any{protoPostgres, "mysql"}, keyFills: map[string]any{keyHost: keyHost, keyProtocol: protocol}}
 	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))
 	values := files[webValues]
 	assert.Contains(t, values, "      speaks: postgresql\n      protocols:\n        mysql: mysql\n        postgresql: postgres\n", "the first protocol is the default, each mapped to the app's spelling")
