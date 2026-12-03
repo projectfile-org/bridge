@@ -50,10 +50,29 @@ type DeployOffer struct {
 
 // DeployNeed is one thing a unit needs: a capability (or `unit:<name>`), the protocol it dials and the settings it fills, by part.
 type DeployNeed struct {
-	Name   string
-	Is     string
-	Speaks string
-	Fills  map[string]string
+	Name string
+	Is   string
+	// Speaks lists every protocol the unit can dial, most preferred first; empty accepts any.
+	Speaks []string
+	// Optional drops an unbound need: the unit then runs on a store of its own.
+	Optional bool
+	// Dedicated gives a started provider to this need alone, named `<provider>-<need>`.
+	Dedicated bool
+	Fills     map[string]string
+	// ProtocolAs maps a bound protocol word to the value the `protocol` fill writes.
+	ProtocolAs map[string]string
+	// Port is the provider port a renderer bound the need to, 0 until bound.
+	Port int
+	// Bound is the protocol a renderer bound the need to, empty until bound.
+	Bound string
+}
+
+// ProtocolValue is what the `protocol` fill writes for the bound protocol: its mapped spelling, else the word itself.
+func (n DeployNeed) ProtocolValue() string {
+	if v, ok := n.ProtocolAs[n.Bound]; ok {
+		return v
+	}
+	return n.Bound
 }
 
 // DeployTrust is how far a unit is trusted and the powers it cannot run without.
@@ -208,6 +227,9 @@ func StopGrace(doc *projectfile.Document, artifact string) (time.Duration, error
 
 // signal reads one health signal for an artifact: its override, else the project-level one.
 func signal(doc *projectfile.Document, artifact, key string) (HealthCheck, error) {
+	if doc == nil {
+		return nil, nil
+	}
 	m, present, err := lookupNS(doc, HealthExtensionNS)
 	if err != nil || !present {
 		return nil, err
@@ -267,9 +289,33 @@ func parseNeeds(um map[string]any) []DeployNeed {
 			continue
 		}
 		nm, _ := m[name].(map[string]any)
-		out = append(out, DeployNeed{Name: name, Is: strVal(nm, "is"), Speaks: strVal(nm, "speaks"), Fills: strMapVal(nm, "fills")})
+		out = append(out, parseNeed(name, nm))
 	}
 	return out
+}
+
+// parseNeed reads the object form: speaks as one word or a list, and a protocol fill as a setting or {setting, as}.
+func parseNeed(name string, nm map[string]any) DeployNeed {
+	n := DeployNeed{Name: name, Is: strVal(nm, "is"), Speaks: strListVal(nm, "speaks"), Fills: map[string]string{}}
+	if word := strVal(nm, "speaks"); word != "" {
+		n.Speaks = []string{word}
+	}
+	n.Optional, _ = nm["optional"].(bool)
+	n.Dedicated, _ = nm["dedicated"].(bool)
+	fills, _ := nm["fills"].(map[string]any)
+	for part, v := range fills {
+		switch value := v.(type) {
+		case string:
+			n.Fills[part] = value
+		case map[string]any:
+			n.Fills[part] = strVal(value, "setting")
+			n.ProtocolAs = strMapVal(value, "as")
+		default:
+			genlog.Warn("ignored a fill that is neither a setting nor {setting, as}", "need", name, "part", part)
+		}
+	}
+	genlog.Debug("deploy need", "need", name, "is", n.Is, "speaks", n.Speaks, "optional", n.Optional, "dedicated", n.Dedicated, "fills", len(n.Fills))
+	return n
 }
 
 // parseTrust reads the bare-word or object form; absent is `exposed` with no powers.

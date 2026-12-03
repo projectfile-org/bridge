@@ -69,6 +69,8 @@ type Artifact struct {
 	Ports    []ArtifactPort
 	// Settings are the configuration inputs a running artifact reads, keyed by setting name.
 	Settings map[string]ArtifactSetting
+	// Secrets are the dotted secret names the artifact refuses to start without.
+	Secrets []string
 	// Architecture and OperatingSystem override the project-level platform lists for this artifact alone.
 	Architecture    []string
 	OperatingSystem []string
@@ -120,26 +122,32 @@ func GetArtifacts(doc *projectfile.Document) ([]Artifact, error) {
 		if !ok {
 			continue
 		}
-		out = append(out, Artifact{
-			Key:             name,
-			Kind:            strVal(em, "kind"),
-			Summary:         extractLocalizedVal(em, "summary"),
-			SummaryByLang:   extractLocalizedMap(em, "summary"),
-			Path:            strVal(em, "path"),
-			URL:             strVal(em, "url"),
-			Ref:             strVal(em, "ref"),
-			Command:         strVal(em, "command"),
-			Name:            strVal(em, "name"),
-			Registry:        strVal(em, "registry"),
-			Module:          strVal(em, "module"),
-			Version:         strVal(em, "version"),
-			Ports:           parseArtifactPorts(em),
-			Settings:        parseArtifactSettings(em),
-			Architecture:    strListVal(em, "architecture"),
-			OperatingSystem: strListVal(em, "operating-system"),
-		})
+		out = append(out, parseArtifact(name, em))
 	}
 	return out, nil
+}
+
+// parseArtifact reads one artifact's fields from its map.
+func parseArtifact(name string, em map[string]any) Artifact {
+	return Artifact{
+		Key:             name,
+		Kind:            strVal(em, "kind"),
+		Summary:         extractLocalizedVal(em, "summary"),
+		SummaryByLang:   extractLocalizedMap(em, "summary"),
+		Path:            strVal(em, "path"),
+		URL:             strVal(em, "url"),
+		Ref:             strVal(em, "ref"),
+		Command:         strVal(em, "command"),
+		Name:            strVal(em, "name"),
+		Registry:        strVal(em, "registry"),
+		Module:          strVal(em, "module"),
+		Version:         strVal(em, "version"),
+		Ports:           parseArtifactPorts(em),
+		Settings:        parseArtifactSettings(em),
+		Secrets:         strListVal(em, "secrets"),
+		Architecture:   strListVal(em, "architecture"),
+		OperatingSystem: strListVal(em, "operating-system"),
+	}
 }
 
 // ArtifactsOfKind filters artifacts by kind, preserving order. The Go-side twin

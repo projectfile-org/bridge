@@ -52,7 +52,7 @@ func serveOwner(t *testing.T, docs map[string]string) string {
 // consumer declares one images entry and one deploy default.
 func consumer(url string, units map[string]any) *projectfile.Document {
 	return &projectfile.Document{Extensions: map[string]any{
-		pfmodel.ImagesNS:          map[string]any{"F5M_I2P_IMAGE": map[string]any{"org": "f5m", keyName: "i2p", "coordinates": routerCoords, keyProjectfile: url}},
+		pfmodel.ImagesNS:          map[string]any{"F5M_I2P_IMAGE": map[string]any{"org": "f5m", keyName: "i2p", keyCoordinates: routerCoords, keyProjectfile: url}},
 		pfmodel.DeployExtensionNS: map[string]any{pfmodel.DeployDefault: units},
 	}}
 }
@@ -76,7 +76,7 @@ func TestResolveForeignExpandsTheEntryParts(t *testing.T) {
 		"org.projectfile.forge": map[string]any{keyProjectfile: base + "/${path}.yaml"},
 		pfmodel.ImagesNS: map[string]any{"F5M_I2P_IMAGE": map[string]any{
 			"org": "f5m", keyName: "i2p", "path": "${org}/${name}",
-			"coordinates": "me.dbuho.${org}/${name}", keyProjectfile: "${org.projectfile.forge.projectfile}",
+			keyCoordinates: "me.dbuho.${org}/${name}", keyProjectfile: "${org.projectfile.forge.projectfile}",
 		}},
 	}}
 	f, err := pfmodel.ResolveForeign(doc, routerCoords)
@@ -96,6 +96,54 @@ func TestGetDeployUnitsInheritsTheOwnerUnit(t *testing.T) {
 	assert.Equal(t, "small", u.Size, "the consumer overrides the owner")
 	assert.Equal(t, []pfmodel.DeployKeep{{Name: "state", At: "/app/data", Worth: "rebuildable"}}, u.Keeps)
 	assert.Empty(t, u.Needs, "the owner's needs name its own deployment, never the consumer's")
+}
+
+// providerEntry is a consumer whose images entry declares the provider's artifact and unit, and an owner URL that must never be read.
+func providerEntry(t *testing.T) (*projectfile.Document, *int) {
+	t.Helper()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	reads := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads++
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return &projectfile.Document{Extensions: map[string]any{pfmodel.ImagesNS: map[string]any{"O9S_VALKEY_IMAGE": map[string]any{
+		keyName: "valkey", keyCoordinates: "me.dbuho.o9s/valkey", keyProjectfile: srv.URL + "/private.yaml",
+		"artifact": map[string]any{
+			"ports":    []any{map[string]any{keyName: protoResp, "port": 6379, "speaks": protoResp, "provides": []any{capCache}}},
+			"settings": map[string]any{keyPassword: map[string]any{keyEnv: "O9S_VLKY_PASSWORD", "secret": true}},
+		},
+		"unit": map[string]any{"shape": shapeSingleton, keySize: "tiny", "needs": map[string]any{"peers": "internet"}},
+	}}}}, &reads
+}
+
+func TestResolveForeignTakesTheEntryArtifactWithoutReadingTheOwner(t *testing.T) {
+	doc, reads := providerEntry(t)
+	f, err := pfmodel.ResolveForeign(doc, "me.dbuho.o9s/valkey")
+	require.NoError(t, err)
+	assert.Zero(t, *reads, "an entry declaring its artifact never fetches the owner")
+	assert.Nil(t, f.Owner)
+	assert.Equal(t, "valkey", f.Artifact.Key, "the artifact is named after the entry")
+	require.Len(t, f.Artifact.Ports, 1)
+	assert.Equal(t, []string{capCache}, f.Artifact.Ports[0].Provides)
+	assert.Equal(t, "O9S_VLKY_PASSWORD", f.Artifact.Settings[keyPassword].Env)
+}
+
+func TestForeignDeployUnitInheritsTheEntryUnit(t *testing.T) {
+	doc, reads := providerEntry(t)
+	u, err := pfmodel.ForeignDeployUnit(doc, protoResp, "me.dbuho.o9s/valkey")
+	require.NoError(t, err)
+	assert.Zero(t, *reads)
+	assert.Equal(t, shapeSingleton, u.Shape)
+	assert.Equal(t, "tiny", u.Size)
+	assert.Empty(t, u.Needs, "the entry's needs name its own deployment, never the consumer's")
+}
+
+func TestCombinedWithoutAnOwnerDeclaresNoCheck(t *testing.T) {
+	check, err := pfmodel.Combined(nil, "valkey")
+	require.NoError(t, err)
+	assert.Empty(t, check, "an entry-only provider relies on its image's own HEALTHCHECK")
 }
 
 func TestResolveForeignFailures(t *testing.T) {

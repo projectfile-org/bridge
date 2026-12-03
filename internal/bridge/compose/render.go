@@ -8,8 +8,10 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/genlog"
@@ -28,6 +30,8 @@ const (
 	// secretsDir is where m6e secrets-provision writes `a.b.c` as `a/b/c`, seen from `.compose/`.
 	secretsDir = "../.secrets/"
 	unitPrefix = "unit:"
+	// droppedNeed marks an optional need nothing was bound to, and every setting it fills.
+	droppedNeed = "\x00dropped"
 	// addressPrefix marks a need a provider binds to a running server rather than a started unit.
 	addressPrefix = "address:"
 	labelPrefix   = deployNS + "."
@@ -67,7 +71,9 @@ type service struct {
 }
 
 type volume struct {
-	name   string
+	name string
+	// fixed is the engine-level name the `volume-prefix` option pins, empty to let compose prefix it with the project.
+	fixed  string
 	labels []pair
 }
 
@@ -84,7 +90,9 @@ type lowering struct {
 	artifacts map[string]pfmodel.Artifact
 	volumes   []volume
 	secrets   map[string]bool
-	errs      []error
+	// volumePrefix pins every named volume to `<prefix>-<name>`, empty for compose's project prefix.
+	volumePrefix string
+	errs         []error
 }
 
 // renderAll returns one compose file per configuration but default, nil when the project declares none.
@@ -125,7 +133,7 @@ func render(pf *projectfile.Document, configuration string) ([]byte, error) {
 		return nil, err
 	}
 	opts := optionsFor(pf, configuration)
-	l := &lowering{pf: pf, at: labelPrefix + configuration + ".", route: routeOption(opts), network: opts.str("network"), size: opts.str("size"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]bool{}}
+	l := &lowering{pf: pf, at: labelPrefix + configuration + ".", route: routeOption(opts), network: opts.str("network"), size: opts.str("size"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]bool{}, volumePrefix: opts.str("volume-prefix")}
 	for _, a := range artifacts {
 		l.artifacts[a.Key] = a
 	}
@@ -291,6 +299,10 @@ func (l *lowering) keeps(s *service, at string, keeps []pfmodel.DeployKeep) {
 		}
 		name := s.name + "-" + k.Name
 		v := volume{name: name}
+		if l.volumePrefix != "" {
+			v.fixed = l.volumePrefix + "-" + name
+		}
+		genlog.Debug("compose: named volume", "unit", s.name, "volume", name, "fixed", v.fixed)
 		if k.Worth != "" {
 			v.labels = append(v.labels, pair{labelPrefix + "worth", k.Worth})
 		}
@@ -378,9 +390,17 @@ func appendTraefik(labels []pair, router, name string, port int) []pair {
 func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, needs []pfmodel.DeployNeed) {
 	literal := map[string]string{}
 	shared := map[string]string{}
+	mounted := map[string]bool{}
 	for _, n := range needs {
 		target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
 		genlog.Debug("compose: need", "unit", s.name, "need", n.Name, "is", n.Is, "fills", len(n.Fills))
+		if n.Is == droppedNeed {
+			for _, setting := range n.Fills {
+				literal[setting] = droppedNeed
+			}
+			continue
+		}
+		l.protocol(at+".needs."+n.Name, n, literal)
 		if address, ok := strings.CutPrefix(n.Is, addressPrefix); ok {
 			l.address(at+".needs."+n.Name, address, n.Fills, literal)
 			continue
@@ -392,6 +412,9 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 		if setting, ok := n.Fills["host"]; ok {
 			literal[setting] = target
 		}
+		if setting, ok := n.Fills["port"]; ok {
+			l.unitPort(at+".needs."+n.Name+".fills.port", n, setting, literal)
+		}
 		for secret, setting := range l.sharedSecrets(target, n.Fills) {
 			shared[setting] = secret
 		}
@@ -401,6 +424,7 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 		value, known := literal[name]
 		genlog.Debug("compose: setting", "unit", s.name, "setting", name, "env", set.Env, "secret", set.Secret, "known", known)
 		switch {
+		case value == droppedNeed:
 		case set.Env == "":
 			l.fail("%s: compose needs an env name for setting %q of artifact %q", at, name, artifact.Key)
 		case known && set.Secret:
@@ -415,8 +439,16 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 			}
 			s.secrets = append(s.secrets, secretMount(source, secret))
 			l.secrets[source] = true
+			mounted[secret] = true
 		default:
 			s.environment = append(s.environment, pair{set.Env, ""})
+		}
+	}
+	for _, secret := range artifact.Secrets {
+		genlog.Debug("compose: required secret", "unit", s.name, "secret", secret, "mounted", mounted[secret])
+		if !mounted[secret] {
+			s.secrets = append(s.secrets, secret)
+			l.secrets[secret] = true
 		}
 	}
 }
@@ -427,6 +459,32 @@ func secretMount(source, target string) string {
 		return source
 	}
 	return "source: " + source + "\n        target: " + target
+}
+
+// protocol fills the setting a need names for its bound protocol, and refuses a url compose cannot compose.
+func (l *lowering) protocol(at string, n pfmodel.DeployNeed, literal map[string]string) {
+	if _, ok := n.Fills["url"]; ok && (strings.HasPrefix(n.Is, unitPrefix) || strings.HasPrefix(n.Is, addressPrefix)) {
+		l.fail("%s.fills.url: compose cannot compose a url secret yet", at)
+	}
+	setting, ok := n.Fills["protocol"]
+	genlog.Debug("compose: need protocol", "need", at, "setting", setting, "bound", n.Bound)
+	switch {
+	case !ok:
+	case n.Bound == "" && (strings.HasPrefix(n.Is, unitPrefix) || strings.HasPrefix(n.Is, addressPrefix)):
+		l.fail("%s.fills.protocol: compose cannot tell which protocol of %v the need was bound to", at, n.Speaks)
+	case n.Bound != "":
+		literal[setting] = n.ProtocolValue()
+	}
+}
+
+// unitPort fills a port setting with the provider port the need was bound to, failing when no provider chose one.
+func (l *lowering) unitPort(at string, n pfmodel.DeployNeed, setting string, literal map[string]string) {
+	genlog.Debug("compose: need port", "need", at, "port", n.Port)
+	if n.Port == 0 {
+		l.fail("%s: compose cannot tell which port of %q the need dials", at, n.Is)
+		return
+	}
+	literal[setting] = strconv.Itoa(n.Port)
 }
 
 // address fills the host and port parts of a need bound to a running server's `host[:port]`.
@@ -455,6 +513,10 @@ func (l *lowering) condition(target string) string {
 		return "service_completed_successfully"
 	}
 	if doc, artifact, _, err := l.owner(u.Runs); err == nil {
+		genlog.Debug("compose: dependency condition", "target", target, "owner-document", doc != nil)
+		if doc == nil {
+			return "service_healthy"
+		}
 		if check, _ := pfmodel.Combined(doc, artifact.Key); len(check) > 0 {
 			return "service_healthy"
 		}
@@ -464,46 +526,98 @@ func (l *lowering) condition(target string) string {
 
 // provide adds a unit for every capability a provider meets and points each such need at it, or at the address a provider names.
 func provide(pf *projectfile.Document, configuration string, units []pfmodel.DeployUnit, providers options) ([]pfmodel.DeployUnit, error) {
-	named := map[string]bool{}
+	own := map[string]bool{}
 	for _, u := range units {
-		named[u.Name] = true
+		own[u.Name] = true
 	}
+	started := map[string]string{}
 	var added []pfmodel.DeployUnit
 	for i := range units {
-		for j, n := range units[i].Needs {
-			key := n.Speaks
-			if providers.str(key) == "" {
-				key = n.Is
-			}
-			coords := providers.str(key)
-			genlog.Debug("compose: provider", "configuration", configuration, "unit", units[i].Name, "need", n.Name, "is", n.Is, "speaks", n.Speaks, "key", key, "provider", coords)
-			if coords == "" {
-				continue
-			}
-			if !pfmodel.IsCoordinates(coords) {
-				units[i].Needs[j].Is = addressPrefix + coords
-				continue
-			}
-			at := fmt.Sprintf("%s.%s.providers.%s", pfmodel.BridgeExtensionNS+"."+optionsKey, configuration, key)
-			f, err := pfmodel.ResolveForeign(pf, coords)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", at, err)
-			}
-			if !pfmodel.Fits(f.Artifact, n) {
-				return nil, fmt.Errorf("%s: %s provides no %s speaking %q for need %s.%s", at, coords, n.Is, n.Speaks, units[i].Name, n.Name)
-			}
-			if !named[key] {
-				u, err := pfmodel.ForeignDeployUnit(pf, key, coords)
+		needs := units[i].Needs[:0]
+		for _, n := range units[i].Needs {
+			key, coords := providerFor(n, providers)
+			genlog.Debug("compose: provider", "configuration", configuration, "unit", units[i].Name, "need", n.Name, "is", n.Is, "speaks", n.Speaks, "key", key, "provider", coords, "optional", n.Optional)
+			switch {
+			case coords == "" && n.Optional:
+				genlog.Info("compose: optional need left unbound, its settings stay unset", "unit", units[i].Name, "need", n.Name)
+				n.Is = droppedNeed
+			case coords == "":
+			case !pfmodel.IsCoordinates(coords):
+				n.Bound = boundProtocol(n, key, "")
+				n.Is = addressPrefix + coords
+			default:
+				at := fmt.Sprintf("%s.%s.providers.%s", pfmodel.BridgeExtensionNS+"."+optionsKey, configuration, key)
+				name, unit, err := startProvider(pf, &n, units[i].Name, key, coords, at)
 				if err != nil {
-					return nil, fmt.Errorf("%s: %w", at, err)
+					return nil, err
 				}
-				named[key] = true
-				added = append(added, u)
+				switch prior, seen := started[name]; {
+				case own[name]:
+					return nil, fmt.Errorf("%s: provider unit %q collides with the project's own unit of that name", at, name)
+				case seen && prior != coords:
+					return nil, fmt.Errorf("%s: provider unit %q already runs %s", at, name, prior)
+				case !seen:
+					started[name] = coords
+					added = append(added, unit)
+				}
+				n.Is = unitPrefix + name
 			}
-			units[i].Needs[j].Is = unitPrefix + key
+			needs = append(needs, n)
 		}
+		units[i].Needs = needs
 	}
 	return append(units, added...), nil
+}
+
+// providerFor is the providers key and binding for a need: its protocols in preference order, then its capability.
+func providerFor(n pfmodel.DeployNeed, providers options) (string, string) {
+	for _, key := range append(slices.Clone(n.Speaks), n.Is) {
+		if coords := providers.str(key); coords != "" {
+			return key, coords
+		}
+	}
+	return "", ""
+}
+
+// startProvider binds a need to the provider at coords and returns the unit it starts, named after the provider's own name.
+func startProvider(pf *projectfile.Document, n *pfmodel.DeployNeed, owner, key, coords, at string) (string, pfmodel.DeployUnit, error) {
+	f, err := pfmodel.ResolveForeign(pf, coords)
+	if err != nil {
+		return "", pfmodel.DeployUnit{}, fmt.Errorf("%s: %w", at, err)
+	}
+	wanted := *n
+	if slices.Contains(n.Speaks, key) {
+		wanted.Speaks = []string{key}
+	}
+	port, fits := pfmodel.FittingPort(f.Artifact, wanted)
+	if !fits {
+		return "", pfmodel.DeployUnit{}, fmt.Errorf("%s: %s provides no %s speaking %q for need %s.%s", at, coords, n.Is, strings.Join(wanted.Speaks, " or "), owner, n.Name)
+	}
+	n.Port = port.Port
+	n.Bound = boundProtocol(*n, key, port.Speaks)
+	name := path.Base(coords)
+	if n.Dedicated {
+		name += "-" + n.Name
+	}
+	unit, err := pfmodel.ForeignDeployUnit(pf, name, coords)
+	if err != nil {
+		return "", pfmodel.DeployUnit{}, fmt.Errorf("%s: %w", at, err)
+	}
+	genlog.Debug("compose: provider bound", "need", n.Name, "unit", name, "port", n.Port, "protocol", n.Bound)
+	return name, unit, nil
+}
+
+// boundProtocol is the protocol a binding settles on: the key when it is one the need speaks, the port's word, or the need's only one.
+func boundProtocol(n pfmodel.DeployNeed, key, portSpeaks string) string {
+	switch {
+	case slices.Contains(n.Speaks, key):
+		return key
+	case portSpeaks != "":
+		return portSpeaks
+	case len(n.Speaks) == 1:
+		return n.Speaks[0]
+	}
+	return ""
 }
 
 // mebibytes spells a MiB count the way compose reads it: whole GiB as `g`, else `m`.
@@ -538,6 +652,9 @@ func write(pf *projectfile.Document, filename, project string, services []servic
 		b.WriteString("volumes:\n")
 		for _, v := range volumes {
 			fmt.Fprintf(&b, "  %s:\n", v.name)
+			if v.fixed != "" {
+				fmt.Fprintf(&b, "    name: %s\n", v.fixed)
+			}
 			writePairs(&b, "    labels:\n", "      ", v.labels)
 		}
 	}

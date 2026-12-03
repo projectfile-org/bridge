@@ -25,6 +25,7 @@ type Foreign struct {
 	Image       string
 	Owner       *projectfile.Document
 	Artifact    Artifact
+	Unit        map[string]any
 }
 
 var (
@@ -37,7 +38,7 @@ func IsCoordinates(runs string) bool {
 	return strings.Contains(runs, "/")
 }
 
-// ResolveForeign finds the images entry declaring the coordinates, reads its owner document and picks the artifact a unit runs.
+// ResolveForeign finds the images entry declaring the coordinates and takes the artifact it declares, else reads its owner document for it.
 func ResolveForeign(doc *projectfile.Document, coords string) (Foreign, error) {
 	images, _, err := lookupNS(doc, ImagesNS)
 	if err != nil {
@@ -49,6 +50,13 @@ func ResolveForeign(doc *projectfile.Document, coords string) (Foreign, error) {
 		genlog.Debug("foreign unit candidate", "image", name, "coordinates", declared, "wanted", coords)
 		if declared != coords {
 			continue
+		}
+		entry, _ := images[name].(map[string]any)
+		if em, ok := entry["artifact"].(map[string]any); ok {
+			unit, _ := entry["unit"].(map[string]any)
+			key := strVal(entry, "name")
+			genlog.Debug("foreign unit from its images entry", "coordinates", coords, "image", name, "artifact", key, "unit", len(unit))
+			return Foreign{Coordinates: coords, Image: name, Artifact: parseArtifact(key, em), Unit: unit}, nil
 		}
 		url, ok := interp.ExpandIn(doc, "${"+scope+".projectfile}", scope)
 		genlog.Debug("foreign unit image", "coordinates", coords, "image", name, "projectfile", url, "resolved", ok)
@@ -116,6 +124,21 @@ func foreignUnit(doc *projectfile.Document, um map[string]any) (map[string]any, 
 		return nil, err
 	}
 	base := map[string]any{}
+	for k, v := range ownedUnit(f) {
+		if k != "needs" {
+			base[k] = v
+		}
+	}
+	merged, _ := mergepatch.Apply(base, um).(map[string]any)
+	merged["runs"] = coords
+	return merged, nil
+}
+
+// ownedUnit is the unit a foreign artifact runs as by default: its images entry's, else the owner's only unit running it.
+func ownedUnit(f Foreign) map[string]any {
+	if f.Owner == nil {
+		return f.Unit
+	}
 	defaults, _, _ := lookupNS(f.Owner, DeployExtensionNS)
 	units, _ := defaults[DeployDefault].(map[string]any)
 	if len(units) == 0 {
@@ -127,24 +150,24 @@ func foreignUnit(doc *projectfile.Document, um map[string]any) (map[string]any, 
 			matches = append(matches, name)
 		}
 	}
-	genlog.Debug("foreign owner units", "coordinates", coords, "artifact", f.Artifact.Key, "units", matches)
-	if len(matches) == 1 {
-		owned, _ := units[matches[0]].(map[string]any)
-		for k, v := range owned {
-			if k != "needs" {
-				base[k] = v
-			}
-		}
+	genlog.Debug("foreign owner units", "coordinates", f.Coordinates, "artifact", f.Artifact.Key, "units", matches)
+	if len(matches) != 1 {
+		return nil
 	}
-	merged, _ := mergepatch.Apply(base, um).(map[string]any)
-	merged["runs"] = coords
-	return merged, nil
+	owned, _ := units[matches[0]].(map[string]any)
+	return owned
 }
 
 // Fits reports whether an artifact meets a need: a port speaking its protocol that provides its capability, or one that declares neither.
 func Fits(a Artifact, n DeployNeed) bool {
+	_, ok := FittingPort(a, n)
+	return ok
+}
+
+// FittingPort is the first port of an artifact that meets a need, as Fits judges it.
+func FittingPort(a Artifact, n DeployNeed) (ArtifactPort, bool) {
 	for _, p := range a.Ports {
-		speaks := n.Speaks == "" || p.Speaks == "" || p.Speaks == n.Speaks
+		speaks := len(n.Speaks) == 0 || p.Speaks == "" || slices.Contains(n.Speaks, p.Speaks)
 		provides := len(p.Provides) == 0 || slices.Contains(p.Provides, n.Is)
 		genlog.Debug("provider port", "artifact", a.Key, "port", p.Port, "speaks", p.Speaks, "provides", p.Provides, "need", n.Name, "is", n.Is, "wants", n.Speaks)
 		if !speaks || !provides {
@@ -153,7 +176,7 @@ func Fits(a Artifact, n DeployNeed) bool {
 		if p.Speaks == "" || len(p.Provides) == 0 {
 			genlog.Warn("provider port declares no speaks or provides, accepted unchecked", "artifact", a.Key, "port", p.Port, "need", n.Name)
 		}
-		return true
+		return p, true
 	}
-	return false
+	return ArtifactPort{}, false
 }

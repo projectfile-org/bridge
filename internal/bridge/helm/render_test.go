@@ -144,6 +144,16 @@ func TestRenderValues(t *testing.T) {
 	assert.Contains(t, files[webCI], "      app.db.password: ci-placeholder\n")
 }
 
+func TestRenderRequiresListedSecrets(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
+	art := pf.Extensions[pfmodel.ArtifactsExtensionNS].(map[string]any)[artApp].(map[string]any)
+	art["secrets"] = []any{"app.admin.password", "app.db.password"}
+	files := renderFiles(t, pf)
+	assert.Contains(t, files[webValues], "    required:\n      - app.db.password\n      - app.admin.password\n", "a listed secret joins the settings' own")
+	assert.Equal(t, 1, strings.Count(files[webValues], "- app.db.password\n"), "a secret both listed and set is required once")
+	assert.Contains(t, files[webCI], "      app.admin.password: ci-placeholder\n")
+}
+
 func TestRenderSizeEdges(t *testing.T) {
 	absent := renderFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))[webValues]
 	assert.Contains(t, absent, "  size: small\n", "an absent size is the small class")
@@ -508,6 +518,12 @@ org.projectfile.health:
   readiness: {command: [router-ready]}
 `
 
+func TestRenderForeignUnitFromAnImagesEntryIsRefused(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil), "cache": map[string]any{keyRuns: "me.dbuho.o9s/valkey"}}, nil)
+	pf.Extensions[pfmodel.ImagesNS] = map[string]any{"O9S_VALKEY_IMAGE": map[string]any{"coordinates": "me.dbuho.o9s/valkey", "name": "valkey", "artifact": map[string]any{"kind": "service"}}}
+	renderErr(t, pf, `helm runs "me.dbuho.o9s/valkey" only from its owner document`)
+}
+
 func TestRenderForeignUnitChart(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(routerOwner)) }))
@@ -529,4 +545,37 @@ func TestRenderForeignUnitChart(t *testing.T) {
 	assert.Contains(t, values, "tag: 2.10.0", "the owner's release tags it")
 	assert.Contains(t, values, "router-ready", "probes come from the owner")
 	assert.Contains(t, readme, "I2P router", "the owner's artifact describes the chart")
+}
+
+func TestRenderOptionalNeedOwesNothing(t *testing.T) {
+	settings := map[string]any{
+		keyHost:     map[string]any{keyEnv: "APP_DB_HOST"},
+		keyPassword: map[string]any{keyEnv: "APP_DB_PASSWORD", "secret": true},
+	}
+	need := map[string]any{"is": "relational-database", "optional": true, keyFills: map[string]any{keyHost: keyHost, keyPassword: keyPassword}}
+	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))
+	values := files[webValues]
+	assert.Contains(t, values, "    store:\n      is: relational-database\n      optional: true\n      address: \"\"\n      fills:\n        host: APP_DB_HOST\n", "an operator may still bind it")
+	assert.NotContains(t, values, "app.db.password", "nor a secret it fills")
+	assert.NotContains(t, files[webCI], "store.example.test", "CI leaves it unbound")
+	var s map[string]any
+	require.NoError(t, json.Unmarshal([]byte(files[webSchema]), &s))
+	assert.NotContains(t, s["required"], keyNeeds, "no address is owed at install")
+	assert.Contains(t, files[".helm/app/README.md"], "optional, unset the workload uses its own store")
+}
+
+func TestRenderNeedProtocolIsTheOperatorsChoice(t *testing.T) {
+	settings := map[string]any{
+		keyHost: map[string]any{keyEnv: "APP_DB_HOST"},
+		"type":  map[string]any{keyEnv: "APP_DB_TYPE"},
+	}
+	protocol := map[string]any{"setting": "type", "as": map[string]any{"postgresql": "postgres"}}
+	need := map[string]any{"is": "relational-database", "speaks": []any{"postgresql", "mysql"}, keyFills: map[string]any{keyHost: keyHost, "protocol": protocol}}
+	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}, settings))
+	values := files[webValues]
+	assert.Contains(t, values, "      speaks: postgresql\n      protocols:\n        mysql: mysql\n        postgresql: postgres\n", "the first protocol is the default, each mapped to the app's spelling")
+	assert.Contains(t, values, "        protocol: APP_DB_TYPE\n", "the library writes the chosen one")
+	assert.NotContains(t, values, "value: postgres\n", "no literal pins the protocol")
+	assert.Contains(t, files[webSchema], "\"enum\": [\n                    \"mysql\",\n                    \"postgresql\"\n")
+	assert.Contains(t, files[".helm/app/README.md"], "set `speaks` to one of mysql, postgresql")
 }

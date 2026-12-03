@@ -33,6 +33,7 @@ const (
 	keyType           = "type"
 	keyNeeds          = "needs"
 	keyAddress        = "address"
+	keySpeaks         = "speaks"
 )
 
 type libValues struct {
@@ -77,10 +78,12 @@ type libEnv struct {
 
 // libNeed is a backing service the operator runs: its address is owed at install, fills maps host and port to env names.
 type libNeed struct {
-	Is      string            `yaml:"is"`
-	Speaks  string            `yaml:"speaks,omitempty"`
-	Address string            `yaml:"address"`
-	Fills   map[string]string `yaml:"fills,omitempty"`
+	Is        string            `yaml:"is"`
+	Speaks    string            `yaml:"speaks,omitempty"`
+	Protocols map[string]string `yaml:"protocols,omitempty"`
+	Optional  bool              `yaml:"optional,omitempty"`
+	Address   string            `yaml:"address"`
+	Fills     map[string]string `yaml:"fills,omitempty"`
 }
 
 type libSecret struct {
@@ -277,8 +280,10 @@ func ciValues(c chart) map[string]any {
 		v[keySecret] = map[string]any{keyData: data}
 	}
 	needs := map[string]any{}
-	for name := range c.values.Needs {
-		needs[name] = map[string]any{keyAddress: name + ".example.test:1"}
+	for name, n := range c.values.Needs {
+		if !n.Optional {
+			needs[name] = map[string]any{keyAddress: name + ".example.test:1"}
+		}
 	}
 	if len(needs) > 0 {
 		v[keyNeeds] = needs
@@ -326,11 +331,24 @@ func schema(c chart) []byte {
 		required = append(required, keySecret)
 	}
 	needs := map[string]any{}
-	for name := range c.values.Needs {
-		needs[name] = object([]string{keyAddress}, map[string]any{keyAddress: map[string]any{keyType: "string", "minLength": 1}})
+	var owedNeeds []string
+	for _, name := range deployunit.SortedKeys(c.values.Needs) {
+		n := c.values.Needs[name]
+		fields := map[string]any{keyAddress: map[string]any{keyType: "string", "minLength": 1}}
+		if len(n.Protocols) > 0 {
+			fields[keySpeaks] = map[string]any{"enum": deployunit.SortedKeys(n.Protocols)}
+		}
+		if n.Optional {
+			needs[name] = object(nil, fields)
+			continue
+		}
+		needs[name] = object([]string{keyAddress}, fields)
+		owedNeeds = append(owedNeeds, name)
 	}
 	if len(needs) > 0 {
-		props[keyNeeds] = object(deployunit.SortedKeys(needs), needs)
+		props[keyNeeds] = object(owedNeeds, needs)
+	}
+	if len(owedNeeds) > 0 {
 		required = append(required, keyNeeds)
 	}
 	routes := map[string]any{}
@@ -369,7 +387,7 @@ func readme(pf *projectfile.Document, c chart) []byte {
 		if n.Speaks != "" {
 			what += " speaking " + n.Speaks
 		}
-		fmt.Fprintf(&b, "- `projectfile.needs.%s.address`, the `host[:port]` of a %s you run.\n", name, what)
+		fmt.Fprintf(&b, "- `projectfile.needs.%s.address`, the `host[:port]` of a %s you run%s.\n", name, what, needNote(n))
 	}
 	for _, name := range deployunit.SortedKeys(c.values.Routes) {
 		for _, key := range c.values.Routes[name].owed() {
@@ -384,4 +402,16 @@ func readme(pf *projectfile.Document, c chart) []byte {
 	}
 	fmt.Fprintf(&b, "## Install\n\nName the release `%s`: a unit that needs this one reaches it by that name.\n", c.unit)
 	return []byte(b.String())
+}
+
+// needNote tells the operator what an optional need or a protocol choice changes.
+func needNote(n libNeed) string {
+	note := ""
+	if n.Optional {
+		note += "; optional, unset the workload uses its own store"
+	}
+	if len(n.Protocols) > 1 {
+		note += fmt.Sprintf("; set `speaks` to one of %s", strings.Join(deployunit.SortedKeys(n.Protocols), ", "))
+	}
+	return note
 }

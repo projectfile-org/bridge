@@ -26,11 +26,11 @@ func TestFits(t *testing.T) {
 		need     pfmodel.DeployNeed
 		want     bool
 	}{
-		{"protocol and capability match", typed, pfmodel.DeployNeed{Is: capRelational, Speaks: protoPostgres}, true},
+		{"protocol and capability match", typed, pfmodel.DeployNeed{Is: capRelational, Speaks: []string{protoPostgres}}, true},
 		{"any protocol when the need names none", typed, pfmodel.DeployNeed{Is: capRelational}, true},
-		{"another protocol", typed, pfmodel.DeployNeed{Is: capRelational, Speaks: "mysql"}, false},
-		{"another capability", typed, pfmodel.DeployNeed{Is: "key-value-cache", Speaks: protoPostgres}, false},
-		{"an undeclared port is accepted unchecked", bare, pfmodel.DeployNeed{Is: capRelational, Speaks: "mysql"}, true},
+		{"another protocol", typed, pfmodel.DeployNeed{Is: capRelational, Speaks: []string{"mysql"}}, false},
+		{"another capability", typed, pfmodel.DeployNeed{Is: capCache, Speaks: []string{protoPostgres}}, false},
+		{"an undeclared port is accepted unchecked", bare, pfmodel.DeployNeed{Is: capRelational, Speaks: []string{"mysql"}}, true},
 		{"no port at all", pfmodel.Artifact{Key: "db"}, pfmodel.DeployNeed{Is: capRelational}, false},
 	}
 	for _, c := range cases {

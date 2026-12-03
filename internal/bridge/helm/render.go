@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/genlog"
@@ -242,6 +243,9 @@ func (l *lowering) owner(runs string) (*projectfile.Document, pfmodel.Artifact, 
 	if err != nil {
 		return nil, f.Artifact, libImage{}, err
 	}
+	if f.Owner == nil {
+		return nil, f.Artifact, libImage{}, fmt.Errorf("helm runs %q only from its owner document; bind a backing service by address instead", runs)
+	}
 	image := libImage{Repository: repository(deployunit.PrimaryRef(f.Owner)), Tag: releaseTag(f.Owner)}
 	genlog.Debug("helm: foreign artifact", "runs", runs, "artifact", f.Artifact.Key, "repository", image.Repository, "tag", image.Tag)
 	return f.Owner, f.Artifact, image, nil
@@ -403,6 +407,12 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 			v.policy().Internet = true
 			continue
 		}
+		if !isUnit && n.Optional {
+			genlog.Info("helm: optional need leaves the settings no address fills unset", "unit", c.unit, "need", n.Name)
+			for _, setting := range n.Fills {
+				literal[setting] = addressed
+			}
+		}
 		if !isUnit {
 			l.owedAddress(v, artifact, n, literal)
 			continue
@@ -433,19 +443,25 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 			l.fail("%s: helm cannot take the operator's value for setting %q of artifact %q yet", at, name, artifact.Key)
 		}
 	}
+	for _, secret := range artifact.Secrets {
+		genlog.Debug("helm: required secret", "unit", c.unit, "secret", secret, "listed", slices.Contains(c.secrets, secret))
+		if !slices.Contains(c.secrets, secret) {
+			c.secrets = append(c.secrets, secret)
+		}
+	}
 	if len(c.secrets) > 0 {
 		v.Secret = &libSecret{Required: c.secrets}
 	}
 }
 
-// owedAddress turns a need filling a plain host or port setting into a library need whose address the operator owes.
+// owedAddress turns a need filling a plain host, port or protocol setting into a library need whose address the operator owes.
 func (l *lowering) owedAddress(v *libValues, artifact pfmodel.Artifact, n pfmodel.DeployNeed, literal map[string]string) {
 	fills := map[string]string{}
-	for _, part := range []string{"host", "port"} {
+	for _, part := range []string{"host", "port", "protocol"} {
 		setting, ok := n.Fills[part]
 		set, declared := artifact.Settings[setting]
 		genlog.Debug("helm: need address part", "need", n.Name, "part", part, "setting", setting, "declared", declared, "secret", set.Secret)
-		if !ok || !declared || set.Secret || set.Env == "" {
+		if !ok || !declared || set.Secret || set.Env == "" || (part == "protocol" && len(n.Speaks) == 0) {
 			continue
 		}
 		fills[part] = set.Env
@@ -454,10 +470,22 @@ func (l *lowering) owedAddress(v *libValues, artifact pfmodel.Artifact, n pfmode
 	if len(fills) == 0 {
 		return
 	}
+	need := libNeed{Is: n.Is, Optional: n.Optional, Fills: fills}
+	if len(n.Speaks) > 0 {
+		need.Speaks = n.Speaks[0]
+	}
+	if _, ok := fills["protocol"]; ok {
+		need.Protocols = map[string]string{}
+		for _, word := range n.Speaks {
+			n.Bound = word
+			need.Protocols[word] = n.ProtocolValue()
+		}
+	}
+	genlog.Debug("helm: owed need", "need", n.Name, "speaks", need.Speaks, "protocols", len(need.Protocols), "optional", n.Optional)
 	if v.Needs == nil {
 		v.Needs = map[string]libNeed{}
 	}
-	v.Needs[n.Name] = libNeed{Is: n.Is, Speaks: n.Speaks, Fills: fills}
+	v.Needs[n.Name] = need
 }
 
 // mebibytes spells a MiB count the way Kubernetes reads it: whole GiB as `Gi`, else `Mi`.
