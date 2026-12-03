@@ -69,10 +69,25 @@ type service struct {
 	dependsOn            []pair
 	writable             bool
 	idle                 bool
+	// why maps a field, or `field:item` for one entry of it, to the source its value came from.
+	why map[string]string
+}
+
+// noted looks up the source of one entry of a map field.
+func (s *service) noted(prefix string) func(string) string {
+	return func(key string) string { return s.why[prefix+key] }
+}
+
+// note records where a field's value came from; a later note for the same field replaces it.
+func (s *service) note(field, why string) {
+	if s.why == nil {
+		s.why = map[string]string{}
+	}
+	s.why[field] = why
 }
 
 type volume struct {
-	name string
+	name, why string
 	// fixed is the engine-level name the `volume-prefix` option pins, empty to let compose prefix it with the project.
 	fixed  string
 	labels []pair
@@ -81,8 +96,10 @@ type volume struct {
 // lowering carries what every unit reads while it lowers.
 type lowering struct {
 	pf        *projectfile.Document
+	config    string
 	at        string
 	image     string
+	imageWhy  string
 	route     string
 	network   string
 	size      string
@@ -90,9 +107,13 @@ type lowering struct {
 	units     map[string]pfmodel.DeployUnit
 	artifacts map[string]pfmodel.Artifact
 	volumes   []volume
-	secrets   map[string]bool
+	// secrets maps each secret file to the source that asked for it.
+	secrets map[string]string
+	// providers maps each provider unit to the option key that started it.
+	providers map[string]string
 	// volumePrefix pins every named volume to `<prefix>-<name>`, empty for compose's project prefix.
 	volumePrefix string
+	opts         options
 	errs         []error
 }
 
@@ -134,18 +155,19 @@ func render(pf *projectfile.Document, configuration string) ([]byte, error) {
 		return nil, err
 	}
 	opts := optionsFor(pf, configuration)
-	l := &lowering{pf: pf, at: labelPrefix + configuration + ".", route: routeOption(opts), network: opts.str("network"), size: opts.str("size"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]bool{}, volumePrefix: opts.str("volume-prefix")}
+	l := &lowering{pf: pf, config: configuration, at: labelPrefix + configuration + ".", route: routeOption(opts), network: opts.str("network"), size: opts.str("size"), units: map[string]pfmodel.DeployUnit{}, artifacts: map[string]pfmodel.Artifact{}, secrets: map[string]string{}, providers: map[string]string{}, volumePrefix: opts.str("volume-prefix"), opts: opts}
 	for _, a := range artifacts {
 		l.artifacts[a.Key] = a
 	}
-	if units, err = provide(pf, configuration, units, opts.sub("providers")); err != nil {
+	if units, err = provide(pf, configuration, units, opts.sub("providers"), l.providers); err != nil {
 		return nil, err
 	}
 	for _, u := range units {
 		l.units[u.Name] = u
 	}
+	l.imageWhy = opts.key("image")
 	if l.image = opts.str("image"); l.image == "" {
-		l.image = deployunit.PrimaryRef(pf)
+		l.image, l.imageWhy = deployunit.PrimaryRef(pf), "primary ref of "+pfmodel.SinksExtensionNS
 	}
 	if l.image == "" {
 		return nil, fmt.Errorf("%s: compose needs an image, and org.projectfile.sinks composes no primary ref", deployNS)
@@ -161,7 +183,13 @@ func render(pf *projectfile.Document, configuration string) ([]byte, error) {
 	if l.joined {
 		n.external = l.network
 	}
-	return write(pf, fileFor(configuration), opts.str("project"), services, l.volumes, l.secrets, n), nil
+	n.why = opts.key("network")
+	w := writer{on: opts.flag("provenance", true), opts: opts}
+	genlog.Debug("compose: provenance comments", "configuration", configuration, "on", w.on)
+	if project := opts.str("project"); project != "" {
+		w.project, w.projectWhy = project, opts.key("project")
+	}
+	return w.write(pf, fileFor(configuration), services, l.volumes, l.secrets, n), nil
 }
 
 // routeOption reads the `public` option: Traefik labels unless it says `port`, nothing when `publish` is false.
@@ -185,6 +213,7 @@ func (l *lowering) fail(format string, args ...any) {
 func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	at := l.at + u.Name
 	s := service{name: u.Name, image: l.image, restart: "unless-stopped"}
+	s.note("restart", "shape "+u.Shape+" ← "+l.field(u, "shape"))
 	genlog.Debug("compose: lowering unit", "unit", u.Name, "runs", u.Runs, "shape", u.Shape, "size", u.Size)
 	switch u.Shape {
 	case "singleton", "scalable":
@@ -199,12 +228,13 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 		return s
 	}
 	s.image = image
-	size := u.Size
+	s.note("image", l.imageSource(u))
+	size, sizeWhy := u.Size, l.field(u, "size")
 	if l.size != "" {
-		size = l.size
+		size, sizeWhy = l.size, l.opts.key("size")
 	}
 	if size == "" {
-		size = deployunit.DefaultSize
+		size, sizeWhy = deployunit.DefaultSize, "default size"
 	}
 	p, ok := deployunit.Presets[size]
 	if !ok {
@@ -213,11 +243,18 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	}
 	s.cpus, s.memory = p.CPUs, mebibytes(p.MemoryMiB)
 	s.tmpfs = []string{"/tmp:size=" + mebibytes(p.MemoryMiB/4), "/run/b19:size=" + mebibytes(p.MemoryMiB/8)}
-	l.health(&s, doc, artifact.Key)
-	l.trust(&s, at, u.Trust)
-	l.keeps(&s, at, u.Keeps)
-	l.offers(&s, at, artifact, u.Offers)
-	l.settings(&s, at, artifact, u.Needs)
+	sized := "size " + size + " ← " + sizeWhy
+	s.note("cpus", sized)
+	s.note("memory", sized)
+	s.note("tmpfs:"+s.tmpfs[0], "a quarter of the memory, "+sized)
+	s.note("tmpfs:"+s.tmpfs[1], "an eighth of the memory, "+sized)
+	s.note("cap_drop", "secure default")
+	s.note("security_opt", "secure default")
+	l.health(&s, doc, artifact.Key, u.Runs)
+	l.trust(&s, at, u.Trust, l.field(u, "trust"))
+	l.keeps(&s, at, u.Keeps, l.field(u, "keeps"))
+	l.offers(&s, at, artifact, u.Offers, l.field(u, "offers"))
+	l.settings(&s, at, artifact, u.Needs, l.field(u, "needs"), l.artifactKey(u.Runs, artifact.Key))
 	l.env(&s, at, artifact, u)
 	s.idle = u.Implicit && len(u.Offers) == 0 && u.Shape != shapeOnce
 	return s
@@ -232,7 +269,37 @@ func (l *lowering) env(s *service, at string, artifact pfmodel.Artifact, u pfmod
 	for _, name := range deployunit.SortedKeys(u.Env) {
 		genlog.Debug("compose: unit env", "unit", s.name, "env", name)
 		s.environment = append(s.environment, pair{name, u.Env[name]})
+		s.note("environment:"+name, l.field(u, "env")+"."+name)
 	}
+}
+
+// field is the key a unit's field was declared at, or the rule that supplied it.
+func (l *lowering) field(u pfmodel.DeployUnit, name string) string {
+	return deployunit.Origin(l.pf, l.config, u, name)
+}
+
+// imageSource names where a unit's image reference came from.
+func (l *lowering) imageSource(u pfmodel.DeployUnit) string {
+	if !pfmodel.IsCoordinates(u.Runs) {
+		return l.imageWhy
+	}
+	runs := l.field(u, "runs")
+	if key, ok := l.providers[u.Name]; ok {
+		runs = key
+	}
+	return u.Runs + " ← " + runs
+}
+
+// artifactKey is the key an artifact is declared at: the project's own, an images entry, or the owner project's.
+func (l *lowering) artifactKey(runs, key string) string {
+	if !pfmodel.IsCoordinates(runs) {
+		return pfmodel.ArtifactsExtensionNS + "." + key
+	}
+	f, _ := pfmodel.ResolveForeign(l.pf, runs)
+	if f.Owner == nil {
+		return pfmodel.ImagesNS + "." + f.Image + ".artifact"
+	}
+	return runs + " " + pfmodel.ArtifactsExtensionNS + "." + key
 }
 
 // owner is the document, artifact and image a unit runs: the project's own, or a foreign project's under its images entry.
@@ -272,7 +339,11 @@ func (l *lowering) sharedSecrets(target string, fills map[string]string) map[str
 }
 
 // health lowers the artifact's combined check to a compose healthcheck and its stop-timeout to a stop grace period.
-func (l *lowering) health(s *service, doc *projectfile.Document, artifact string) {
+func (l *lowering) health(s *service, doc *projectfile.Document, artifact, runs string) {
+	owner := ""
+	if pfmodel.IsCoordinates(runs) {
+		owner = runs + " "
+	}
 	check, err := pfmodel.Combined(doc, artifact)
 	if err != nil {
 		l.fail("%s: compose cannot read the combined check: %v", pfmodel.HealthExtensionNS, err)
@@ -280,6 +351,7 @@ func (l *lowering) health(s *service, doc *projectfile.Document, artifact string
 	genlog.Debug("compose: combined check", "artifact", artifact, "command", check)
 	if len(check) > 0 {
 		s.health = append([]string{"CMD"}, check...)
+		s.note("healthcheck", owner+pfmodel.HealthOrigin(doc, artifact, "combined"))
 	}
 	grace, err := pfmodel.StopGrace(doc, artifact)
 	if err != nil {
@@ -288,11 +360,12 @@ func (l *lowering) health(s *service, doc *projectfile.Document, artifact string
 	genlog.Debug("compose: stop grace", "artifact", artifact, "grace", grace)
 	if grace > 0 {
 		s.stopGrace = fmt.Sprintf("%ds", int(grace.Seconds()))
+		s.note("stop_grace_period", fmt.Sprintf("%s%s plus %s", owner, pfmodel.HealthOrigin(doc, artifact, "stop-timeout"), pfmodel.StopGraceMargin))
 	}
 }
 
 // trust grants each required power, failing on a word compose cannot grant.
-func (l *lowering) trust(s *service, at string, t pfmodel.DeployTrust) {
+func (l *lowering) trust(s *service, at string, t pfmodel.DeployTrust, from string) {
 	for _, word := range t.Requires {
 		grant, ok := powers[word]
 		genlog.Debug("compose: trust power", "unit", s.name, "power", word, "known", ok)
@@ -301,19 +374,28 @@ func (l *lowering) trust(s *service, at string, t pfmodel.DeployTrust) {
 			continue
 		}
 		grant(s)
+		for field, items := range map[string][]string{"cap_add": s.capAdd, "devices": s.devices} {
+			for _, item := range items {
+				if _, noted := s.why[field+":"+item]; !noted {
+					s.note(field+":"+item, "trust.requires "+word+" ← "+from)
+				}
+			}
+		}
 	}
 }
 
 // keeps lowers each kept path to a labelled named volume, or an anonymous one when disposable.
-func (l *lowering) keeps(s *service, at string, keeps []pfmodel.DeployKeep) {
+func (l *lowering) keeps(s *service, at string, keeps []pfmodel.DeployKeep, from string) {
 	for _, k := range keeps {
+		why := from + "." + k.Name
 		genlog.Debug("compose: keep", "unit", s.name, "keep", k.Name, "at", k.At, "worth", k.Worth)
 		if k.Worth == "disposable" {
 			s.volumes = append(s.volumes, k.At)
+			s.note("volumes:"+k.At, why)
 			continue
 		}
 		name := s.name + "-" + k.Name
-		v := volume{name: name}
+		v := volume{name: name, why: why}
 		if l.volumePrefix != "" {
 			v.fixed = l.volumePrefix + "-" + name
 		}
@@ -328,14 +410,16 @@ func (l *lowering) keeps(s *service, at string, keeps []pfmodel.DeployKeep) {
 			l.fail("%s.keeps.%s: compose needs a worth or a backup norm", at, k.Name)
 		}
 		s.volumes = append(s.volumes, name+":"+k.At)
+		s.note("volumes:"+name+":"+k.At, why)
 		l.volumes = append(l.volumes, v)
 	}
 }
 
 // offers lowers each offer by audience: nothing for units, a loopback port for operators, Traefik or a port for everyone.
-func (l *lowering) offers(s *service, at string, artifact pfmodel.Artifact, offers []pfmodel.DeployOffer) {
+func (l *lowering) offers(s *service, at string, artifact pfmodel.Artifact, offers []pfmodel.DeployOffer, from string) {
 	for _, o := range offers {
 		field := at + ".offers." + o.Name
+		why := from + "." + o.Name + ", to " + o.To
 		port, ok := deployunit.NamedPort(artifact, o.Port)
 		genlog.Debug("compose: offer", "unit", s.name, "offer", o.Name, "port", o.Port, "to", o.To, "at", o.At, "on", o.On, "route", l.route)
 		if !ok {
@@ -350,11 +434,18 @@ func (l *lowering) offers(s *service, at string, artifact pfmodel.Artifact, offe
 		case l.route == routeNone && slices.Contains([]string{audienceOps, audienceAll, audiencePeer}, o.To):
 		case o.To == audienceOps:
 			s.ports = append(s.ports, "127.0.0.1:"+published)
+			s.note("ports:127.0.0.1:"+published, why)
 		case o.To == audienceAll && o.At != "" && l.route == routeTraefik:
 			s.labels = appendTraefik(s.labels, s.name+"-"+o.Name, o.At, port.Port)
+			for _, p := range s.labels {
+				if _, noted := s.why["labels:"+p.key]; !noted {
+					s.note("labels:"+p.key, why+" at "+o.At)
+				}
+			}
 			l.joinNetwork(s)
 		case o.To == audienceAll, o.To == audiencePeer:
 			s.ports = append(s.ports, portMapping(cmp.Or(o.On, port.Port), port))
+			s.note("ports:"+portMapping(cmp.Or(o.On, port.Port), port), why)
 		default:
 			l.fail("%s.to: compose knows no audience %q", field, o.To)
 		}
@@ -379,6 +470,8 @@ func (l *lowering) joinNetwork(s *service) {
 	l.joined = true
 	s.networks = []string{"default", l.network}
 	s.labels = append(s.labels, pair{"traefik.docker.network", l.network})
+	s.note("networks:"+l.network, l.opts.key("network"))
+	s.note("labels:traefik.docker.network", l.opts.key("network"))
 }
 
 // appendTraefik adds the router and service labels that serve one public name over TLS.
@@ -402,8 +495,10 @@ func appendTraefik(labels []pair, router, name string, port int) []pair {
 }
 
 // settings delivers every artifact setting: a secret file, a literal a unit need fills, or the operator's environment.
-func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, needs []pfmodel.DeployNeed) {
+func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, needs []pfmodel.DeployNeed, from, key string) {
 	literal := map[string]string{}
+	// filled maps each setting a need fills to that need's key.
+	filled := map[string]string{}
 	shared := map[string]string{}
 	mounted := map[string]bool{}
 	for _, n := range needs {
@@ -433,6 +528,12 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 		for secret, setting := range l.sharedSecrets(target, n.Fills) {
 			shared[setting] = secret
 		}
+		s.note("depends_on:"+target, from+"."+n.Name)
+	}
+	for _, n := range needs {
+		for _, setting := range n.Fills {
+			filled[setting] = cmp.Or(filled[setting], from+"."+n.Name)
+		}
 	}
 	for _, name := range deployunit.SortedKeys(artifact.Settings) {
 		set := artifact.Settings[name]
@@ -446,24 +547,28 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 			l.fail("%s.needs: compose cannot write the known value %q into secret setting %q", at, value, name)
 		case known:
 			s.environment = append(s.environment, pair{set.Env, value})
+			s.note("environment:"+set.Env, key+".settings."+name+", filled by "+filled[name])
 		case set.Secret:
 			secret := strings.ToLower(strings.ReplaceAll(set.Env, "_", "."))
-			source := secret
+			source, why := secret, key+".settings."+name
 			if from, ok := shared[name]; ok {
-				source = from
+				source, why = from, why+", shared by "+filled[name]
 			}
 			s.secrets = append(s.secrets, secretMount(source, secret))
-			l.secrets[source] = true
+			s.note("secrets:"+secretMount(source, secret), why)
+			l.secrets[source] = cmp.Or(l.secrets[source], why)
 			mounted[secret] = true
 		default:
 			s.environment = append(s.environment, pair{set.Env, ""})
+			s.note("environment:"+set.Env, key+".settings."+name+", the operator's value")
 		}
 	}
 	for _, secret := range artifact.Secrets {
 		genlog.Debug("compose: required secret", "unit", s.name, "secret", secret, "mounted", mounted[secret])
 		if !mounted[secret] {
 			s.secrets = append(s.secrets, secret)
-			l.secrets[secret] = true
+			s.note("secrets:"+secret, key+".secrets")
+			l.secrets[secret] = cmp.Or(l.secrets[secret], key+".secrets")
 		}
 	}
 }
@@ -540,7 +645,7 @@ func (l *lowering) condition(target string) string {
 }
 
 // provide adds a unit for every capability a provider meets and points each such need at it, or at the address a provider names.
-func provide(pf *projectfile.Document, configuration string, units []pfmodel.DeployUnit, providers options) ([]pfmodel.DeployUnit, error) {
+func provide(pf *projectfile.Document, configuration string, units []pfmodel.DeployUnit, providers options, startedBy map[string]string) ([]pfmodel.DeployUnit, error) {
 	own := map[string]bool{}
 	for _, u := range units {
 		own[u.Name] = true
@@ -572,7 +677,7 @@ func provide(pf *projectfile.Document, configuration string, units []pfmodel.Dep
 				case seen && prior != coords:
 					return nil, fmt.Errorf("%s: provider unit %q already runs %s", at, name, prior)
 				case !seen:
-					started[name] = coords
+					started[name], startedBy[name] = coords, at
 					added = append(added, unit)
 				}
 				n.Is = unitPrefix + name
@@ -648,117 +753,150 @@ type networks struct {
 	defaultName     string
 	defaultExternal bool
 	external        string
+	why             string
+}
+
+// writer emits a compose file, ending each line with the source of its value when on.
+type writer struct {
+	b                   strings.Builder
+	on                  bool
+	opts                options
+	project, projectWhy string
+}
+
+// line writes one line and its provenance comment.
+func (w *writer) line(text, why string) {
+	w.b.WriteString(text)
+	if w.on && why != "" {
+		w.b.WriteString("  # " + why)
+	}
+	w.b.WriteString("\n")
 }
 
 // write emits the compose file: doc start, REUSE header, banner, project name, services, volumes, secrets, networks.
-func write(pf *projectfile.Document, filename, project string, services []service, volumes []volume, secrets map[string]bool, n networks) []byte {
-	var b strings.Builder
-	b.WriteString(core.YAMLDocStart)
-	b.WriteString(core.REUSEHeader(pf, core.StyleHash))
-	fmt.Fprintf(&b, "# %s\n%s\n\n", core.Provenance(filename, "compose", deployNS), core.Marker)
-	if project != "" {
-		fmt.Fprintf(&b, "name: %s\n", project)
+func (w *writer) write(pf *projectfile.Document, filename string, services []service, volumes []volume, secrets map[string]string, n networks) []byte {
+	w.b.WriteString(core.YAMLDocStart)
+	w.b.WriteString(core.REUSEHeader(pf, core.StyleHash))
+	fmt.Fprintf(&w.b, "# %s\n%s\n\n", core.Provenance(filename, "compose", deployNS), core.Marker)
+	if w.project != "" {
+		w.line("name: "+w.project, w.projectWhy)
 	}
-	b.WriteString("services:\n")
+	w.b.WriteString("services:\n")
 	for _, s := range services {
-		writeService(&b, s)
+		w.service(s)
 	}
 	if len(volumes) > 0 {
-		b.WriteString("volumes:\n")
+		w.b.WriteString("volumes:\n")
 		for _, v := range volumes {
-			fmt.Fprintf(&b, "  %s:\n", v.name)
+			w.line("  "+v.name+":", v.why)
 			if v.fixed != "" {
-				fmt.Fprintf(&b, "    name: %s\n", v.fixed)
+				w.line("    name: "+v.fixed, w.opts.key("volume-prefix"))
 			}
-			writePairs(&b, "    labels:\n", "      ", v.labels)
+			w.pairs("    labels:", "      ", v.labels, func(string) string { return v.why })
 		}
 	}
 	if len(secrets) > 0 {
-		b.WriteString("secrets:\n")
+		w.b.WriteString("secrets:\n")
 		for _, name := range deployunit.SortedKeys(secrets) {
-			fmt.Fprintf(&b, "  %s:\n    file: %s%s\n", name, secretsDir, strings.ReplaceAll(name, ".", "/"))
+			w.line("  "+name+":", secrets[name])
+			w.line("    file: "+secretsDir+strings.ReplaceAll(name, ".", "/"), "written by m6e secrets-provision")
 		}
 	}
-	writeNetworks(&b, n)
-	return []byte(b.String())
+	w.networks(n)
+	return []byte(w.b.String())
 }
 
-// writeNetworks emits the networks block only when the default is renamed or a Traefik network is joined.
-func writeNetworks(b *strings.Builder, n networks) {
+// networks emits the networks block only when the default is renamed or a Traefik network is joined.
+func (w *writer) networks(n networks) {
 	if n.defaultName == "" && n.external == "" {
 		return
 	}
-	b.WriteString("networks:\n  default:")
+	w.b.WriteString("networks:\n")
 	switch {
 	case n.defaultName == "":
-		b.WriteString(" {}\n")
+		w.line("  default: {}", "")
 	case n.defaultExternal:
-		fmt.Fprintf(b, "\n    name: %s\n    external: true\n", n.defaultName)
+		w.line("  default:", "")
+		w.line("    name: "+n.defaultName, w.opts.sub("default-network").key("name"))
+		w.line("    external: true", w.opts.sub("default-network").key("external"))
 	default:
-		fmt.Fprintf(b, "\n    name: %s\n", n.defaultName)
+		w.line("  default:", "")
+		w.line("    name: "+n.defaultName, w.opts.sub("default-network").key("name"))
 	}
 	if n.external != "" {
-		fmt.Fprintf(b, "  %s:\n    external: true\n", n.external)
+		w.line("  "+n.external+":", n.why)
+		w.line("    external: true", n.why)
 	}
 }
 
-func writeService(b *strings.Builder, s service) {
-	fmt.Fprintf(b, "  %s:\n    image: %s\n", s.name, s.image)
+func (w *writer) service(s service) {
+	w.line("  "+s.name+":", "")
+	w.line("    image: "+s.image, s.why["image"])
 	if s.containerName != "" {
-		fmt.Fprintf(b, "    container_name: %s\n", s.containerName)
+		w.line("    container_name: "+s.containerName, s.why["container_name"])
 	}
-	fmt.Fprintf(b, "    restart: %q\n", s.restart)
+	w.line(fmt.Sprintf("    restart: %q", s.restart), s.why["restart"])
 	if !s.writable {
-		b.WriteString("    read_only: true\n")
+		w.line("    read_only: true", s.why["read_only"])
 	}
-	writeList(b, "command", quoted(s.command))
-	b.WriteString("    cap_drop: [ALL]\n    security_opt: [no-new-privileges:true]\n")
-	writeList(b, "cap_add", s.capAdd)
-	writeList(b, "devices", s.devices)
-	writeList(b, "tmpfs", s.tmpfs)
-	fmt.Fprintf(b, "    deploy:\n      resources:\n        limits:\n          cpus: %q\n          memory: %s\n", s.cpus, s.memory)
+	w.list("command", quoted(s.command), s)
+	w.line("    cap_drop: [ALL]", s.why["cap_drop"])
+	w.line("    security_opt: [no-new-privileges:true]", s.why["security_opt"])
+	w.list("cap_add", s.capAdd, s)
+	w.list("devices", s.devices, s)
+	w.list("tmpfs", s.tmpfs, s)
+	w.b.WriteString("    deploy:\n      resources:\n        limits:\n")
+	w.line(fmt.Sprintf("          cpus: %q", s.cpus), s.why["cpus"])
+	w.line("          memory: "+s.memory, s.why["memory"])
 	if len(s.health) > 0 {
-		fmt.Fprintf(b, "    healthcheck:\n      test: [%s]\n", strings.Join(quoted(s.health), ", "))
+		w.b.WriteString("    healthcheck:\n")
+		w.line("      test: ["+strings.Join(quoted(s.health), ", ")+"]", s.why["healthcheck"])
 	}
 	if s.stopGrace != "" {
-		fmt.Fprintf(b, "    stop_grace_period: %s\n", s.stopGrace)
+		w.line("    stop_grace_period: "+s.stopGrace, s.why["stop_grace_period"])
 	}
 	if len(s.dependsOn) > 0 {
-		b.WriteString("    depends_on:\n")
+		w.b.WriteString("    depends_on:\n")
 		for _, d := range s.dependsOn {
-			fmt.Fprintf(b, "      %s:\n        condition: %s\n", d.key, d.value)
+			w.line("      "+d.key+":", s.why["depends_on:"+d.key])
+			w.line("        condition: "+d.value, "")
 		}
 	}
-	writePairs(b, "    environment:\n", "      ", s.environment)
-	writeList(b, "secrets", s.secrets)
-	writeList(b, "volumes", s.volumes)
-	writeList(b, "ports", quoted(s.ports))
-	writeList(b, "networks", s.networks)
-	writePairs(b, "    labels:\n", "      ", s.labels)
+	w.pairs("    environment:", "      ", s.environment, s.noted("environment:"))
+	w.list("secrets", s.secrets, s)
+	w.list("volumes", s.volumes, s)
+	w.list("ports", s.ports, s)
+	w.list("networks", s.networks, s)
+	w.pairs("    labels:", "      ", s.labels, s.noted("labels:"))
 }
 
-func writeList(b *strings.Builder, key string, items []string) {
+// list emits a list field, each item with the source noted under `key:item`, ports quoted.
+func (w *writer) list(key string, items []string, s service) {
 	if len(items) == 0 {
 		return
 	}
-	fmt.Fprintf(b, "    %s:\n", key)
+	w.line("    "+key+":", s.why[key])
 	for _, item := range items {
-		fmt.Fprintf(b, "      - %s\n", item)
+		text := item
+		if key == "ports" {
+			text = fmt.Sprintf("%q", item)
+		}
+		w.line("      - "+text, s.why[key+":"+item])
 	}
 }
 
-// writePairs emits a map block; an empty value is written bare so compose passes the operator's value through.
-func writePairs(b *strings.Builder, head, indent string, pairs []pair) {
+// pairs emits a map block; an empty value is written bare so compose passes the operator's value through.
+func (w *writer) pairs(head, indent string, pairs []pair, why func(string) string) {
 	if len(pairs) == 0 {
 		return
 	}
-	b.WriteString(head)
+	w.line(head, "")
 	for _, p := range pairs {
 		if p.value == "" {
-			fmt.Fprintf(b, "%s%s:\n", indent, p.key)
+			w.line(indent+p.key+":", why(p.key))
 			continue
 		}
-		fmt.Fprintf(b, "%s%s: %q\n", indent, p.key, p.value)
+		w.line(fmt.Sprintf("%s%s: %q", indent, p.key, p.value), why(p.key))
 	}
 }
 

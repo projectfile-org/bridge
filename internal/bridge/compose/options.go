@@ -22,7 +22,11 @@ const optionsKey = "compose"
 var idleCommand = []string{"sleep", "infinity"}
 
 // options reads org.projectfile.bridge.compose: a map key holds one configuration's options, a scalar key every configuration's.
-type options struct{ own, shared map[string]any }
+type options struct {
+	own, shared map[string]any
+	// at is the key path of this configuration's options.
+	at string
+}
 
 // composeOptions returns org.projectfile.bridge.compose, nil when absent.
 func composeOptions(pf *projectfile.Document) map[string]any {
@@ -37,7 +41,7 @@ func optionsFor(pf *projectfile.Document, configuration string) options {
 	c := composeOptions(pf)
 	own, _ := c[configuration].(map[string]any)
 	genlog.Debug("compose: options", "configuration", configuration, "own", len(own), "shared", len(c))
-	return options{own: own, shared: c}
+	return options{own: own, shared: c, at: pfmodel.BridgeExtensionNS + "." + optionsKey + "." + configuration}
 }
 
 // optionConfigurations names every configuration the options declare, default excluded, sorted.
@@ -87,7 +91,15 @@ func (o options) flag(key string, fallback bool) bool {
 // sub reads a map option as options of its own.
 func (o options) sub(key string) options {
 	m, _ := o.own[key].(map[string]any)
-	return options{own: m}
+	return options{own: m, at: o.at + "." + key}
+}
+
+// key is the path an option is read from: the configuration's own, else the shared one.
+func (o options) key(name string) string {
+	if _, own := o.own[name]; !own && o.value(name) != nil {
+		return pfmodel.BridgeExtensionNS + "." + optionsKey + "." + name
+	}
+	return o.at + "." + name
 }
 
 // list reads a list option as strings.
@@ -117,23 +129,38 @@ func (o options) apply(s service, i int, own bool) service {
 		if i > 0 {
 			s.containerName = name + "-" + s.name
 		}
+		s.note("container_name", o.key("container-name"))
 	}
 	for _, item := range o.list("environment") {
 		key, value, _ := strings.Cut(item, "=")
 		s.environment = append(s.environment, pair{key, value})
+		s.note("environment:"+key, o.key("environment"))
 	}
+	s.note("read_only", "secure default")
 	if !own {
 		genlog.Debug("compose: options applied to a foreign unit", "unit", s.name, "container", s.containerName, "environment", len(s.environment))
 		return s
 	}
-	s.labels = append(s.labels, o.pairs("labels")...)
+	for _, p := range o.pairs("labels") {
+		s.labels = append(s.labels, p)
+		s.note("labels:"+p.key, o.key("labels"))
+	}
 	if command := o.list("command"); len(command) > 0 {
 		s.command = command
+		s.note("command", o.key("command"))
 	} else if s.idle && o.flag("idle", true) {
 		s.command = idleCommand
+		s.note("command", "implicit unit idles; "+o.key("idle")+": false disables")
 	}
-	s.volumes = append(s.volumes, o.list("volumes")...)
+	for _, v := range o.list("volumes") {
+		s.volumes = append(s.volumes, v)
+		s.note("volumes:"+v, o.key("volumes"))
+	}
 	s.writable = !o.flag("read-only", true)
+	s.note("read_only", o.key("read-only"))
+	if o.value("read-only") == nil {
+		s.note("read_only", "secure default; "+o.key("read-only")+": false disables")
+	}
 	genlog.Debug("compose: options applied", "unit", s.name, "container", s.containerName, "environment", len(s.environment), "labels", len(s.labels), "writable", s.writable, "command", s.command)
 	return s
 }

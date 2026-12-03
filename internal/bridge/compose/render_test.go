@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -60,6 +61,7 @@ const (
 	keyProvider = "providers"
 	protoPG     = "postgresql"
 	keyPorts    = "ports"
+	keyImage    = "image"
 )
 
 // doc builds a document with one `app` artifact (an http port, a udp port, two settings), the given units and extras.
@@ -99,7 +101,15 @@ func renderString(t *testing.T, pf *projectfile.Document) string {
 	t.Helper()
 	body, err := render(pf, testConfig)
 	require.NoError(t, err)
-	return string(body)
+	return plain(string(body))
+}
+
+// trailing matches one provenance comment at the end of a generated line.
+var trailing = regexp.MustCompile(`(?m)  # .*$`)
+
+// plain drops the provenance comments, so a case pins the compose shape alone.
+func plain(body string) string {
+	return trailing.ReplaceAllString(body, "")
 }
 
 func TestRenderNoDeployIsNothing(t *testing.T) {
@@ -327,7 +337,7 @@ func devOptions() map[string]any {
 		keyNetwork: netEdge,
 		"dev": map[string]any{
 			"project":         "${M6E_COMPOSE_PROJECT_NAME}",
-			"image":           "${M6E_IMAGE_FULLNAME}",
+			keyImage:          "${M6E_IMAGE_FULLNAME}",
 			"container-name":  "${M6E_CONTAINER_INSTANCE}",
 			"default-network": map[string]any{keyName: "${M6E_NETWORK}", "external": true},
 			"environment":     []any{"LANG", "B19_VERBOSITY=debug"},
@@ -353,7 +363,7 @@ func TestRenderConfigurationOptions(t *testing.T) {
 	units := map[string]any{unitWeb: unit(map[string]any{keyOffers: offers}), unitWorker: unit(nil)}
 	body, err := render(doc(units, devOptions()), "dev")
 	require.NoError(t, err)
-	got := string(body)
+	got := plain(string(body))
 	assert.Contains(t, got, "\nname: ${M6E_COMPOSE_PROJECT_NAME}\nservices:\n")
 	assert.Contains(t, got, "  web:\n    image: ${M6E_IMAGE_FULLNAME}\n    container_name: ${M6E_CONTAINER_INSTANCE}\n")
 	assert.Contains(t, got, "    container_name: ${M6E_CONTAINER_INSTANCE}-worker\n", "a second unit gets a suffixed name")
@@ -643,7 +653,7 @@ func TestRenderUnitEnv(t *testing.T) {
 	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)["dev"] = map[string]any{unitWeb: map[string]any{keyEnv: map[string]any{"APP_DRAFTS": "true"}}}
 	files, err := renderAll(pf)
 	require.NoError(t, err)
-	assert.Contains(t, string(files[".compose/dev.yaml"]), "      APP_DRAFTS: \"true\"\n", "the overlay's env reaches its configuration")
+	assert.Contains(t, plain(string(files[".compose/dev.yaml"])), "      APP_DRAFTS: \"true\"\n", "the overlay's env reaches its configuration")
 	assert.NotContains(t, string(files[".compose/example.yaml"]), "APP_DRAFTS", "and no other")
 }
 
@@ -654,7 +664,7 @@ func TestRenderUnitEnvRefusesASettingsVariable(t *testing.T) {
 }
 
 func TestRenderImplicitUnitIdles(t *testing.T) {
-	image := map[string]any{pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{"kind": "image", keyPorts: []any{map[string]any{keyPort: 8080, keyName: portHTTP}}}}}
+	image := map[string]any{pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{"kind": keyImage, keyPorts: []any{map[string]any{keyPort: 8080, keyName: portHTTP}}}}}
 	idle := "    command:\n      - \"sleep\"\n      - \"infinity\"\n"
 	assert.Contains(t, renderString(t, doc(map[string]any{}, image)), idle, "a project that declares no unit idles its image")
 	off := map[string]any{pfmodel.ArtifactsExtensionNS: image[pfmodel.ArtifactsExtensionNS], pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{testConfig: map[string]any{"idle": false}}}}
@@ -667,4 +677,79 @@ func TestRenderImplicitUnitIdles(t *testing.T) {
 		pf.Extensions[pfmodel.DeployExtensionNS] = map[string]any{testConfig: map[string]any{artApp: overlay}}
 		assert.NotContains(t, renderString(t, pf), "infinity", "an implicit unit that %s runs its own process", name)
 	}
+}
+
+// commented renders the example configuration with its provenance comments kept.
+func commented(t *testing.T, pf *projectfile.Document) string {
+	t.Helper()
+	body, err := render(pf, testConfig)
+	require.NoError(t, err)
+	return string(body)
+}
+
+func TestRenderProvenanceNamesEachSource(t *testing.T) {
+	units := map[string]any{
+		"db": unit(nil),
+		unitWeb: unit(map[string]any{
+			keyNeeds:  map[string]any{needStore: map[string]any{"is": unitDB, keyFills: map[string]any{keyHost: keyHost}}},
+			keyOffers: map[string]any{offerAdmin: map[string]any{keyPort: portHTTP, "to": audienceOps}},
+			keyKeeps:  map[string]any{"data": map[string]any{"at": "/app/data", keyWorth: "rebuildable"}},
+			keyEnv:    map[string]any{"APP_MODE": "on"},
+		}),
+	}
+	pf := doc(units, nil)
+	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)[testConfig] = map[string]any{unitWeb: map[string]any{keySize: "large"}}
+	body := commented(t, pf)
+	for _, want := range []string{
+		`cpus: "2.0"  # size large ← org.projectfile.deploy.example.web.size`,
+		`cpus: "1.0"  # size small ← default size`,
+		`restart: "unless-stopped"  # shape singleton ← org.projectfile.deploy.default.web.shape`,
+		"read_only: true  # secure default; org.projectfile.bridge.compose.example.read-only: false disables",
+		"      db:  # org.projectfile.deploy.default.web.needs.store",
+		`APP_DB_HOST: "db"  # org.projectfile.artifacts.app.settings.host, filled by org.projectfile.deploy.default.web.needs.store`,
+		"APP_DB_HOST:  # org.projectfile.artifacts.app.settings.host, the operator's value",
+		`APP_MODE: "on"  # org.projectfile.deploy.default.web.env.APP_MODE`,
+		"- app.db.password  # org.projectfile.artifacts.app.settings.password",
+		`- "127.0.0.1:8080:8080"  # org.projectfile.deploy.default.web.offers.admin, to operators`,
+		"- web-data:/app/data  # org.projectfile.deploy.default.web.keeps.data",
+		"  web-data:  # org.projectfile.deploy.default.web.keeps.data",
+		`test: ["CMD", "healthcheck.d"]  # org.projectfile.health.combined`,
+		"image: " + testImage + "  # primary ref of " + pfmodel.SinksExtensionNS,
+	} {
+		assert.Contains(t, body, want)
+	}
+}
+
+func TestRenderProvenanceIdleNamesItsSwitch(t *testing.T) {
+	pf := doc(nil, nil)
+	pf.Extensions[pfmodel.ArtifactsExtensionNS].(map[string]any)[artApp].(map[string]any)["kind"] = keyImage
+	pf.Extensions[pfmodel.DeployExtensionNS] = map[string]any{testConfig: nil}
+	assert.Contains(t, commented(t, pf), "command:  # implicit unit idles; org.projectfile.bridge.compose.example.idle: false disables\n")
+}
+
+func TestRenderProvenanceSharedOptionNamesTheSharedKey(t *testing.T) {
+	option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{keySize: "nano", "read-only": false}}}
+	body := commented(t, doc(map[string]any{unitWeb: unit(nil)}, option))
+	assert.Contains(t, body, `cpus: "0.25"  # size nano ← org.projectfile.bridge.compose.size`)
+	assert.NotContains(t, body, "read_only")
+}
+
+func TestRenderProvenanceOff(t *testing.T) {
+	units := map[string]any{unitWeb: unit(map[string]any{keyOffers: map[string]any{offerAdmin: map[string]any{keyPort: portHTTP, "to": audienceOps}}})}
+	for _, scope := range []map[string]any{{"provenance": false}, {testConfig: map[string]any{"provenance": false}}} {
+		option := map[string]any{pfmodel.BridgeExtensionNS: map[string]any{keyCompose: scope}}
+		body := commented(t, doc(units, option))
+		assert.Equal(t, plain(body), body, "provenance: false writes no trailing comment")
+	}
+	assert.NotEqual(t, plain(commented(t, doc(units, nil))), commented(t, doc(units, nil)), "comments are on by default")
+}
+
+func TestRenderProvenanceForeignAndProviderUnits(t *testing.T) {
+	units := map[string]any{"db": map[string]any{keyRuns: dbCoords}, unitWeb: unit(nil)}
+	db := after(t, commented(t, foreignDoc(t, units, nil)), "  db:\n")
+	assert.Contains(t, db, "image: ${O9S_POSTGRESQL_IMAGE}  # "+dbCoords+" ← org.projectfile.deploy.default.db.runs\n")
+	assert.Contains(t, db, "db-data:/app/data/db  # "+dbCoords+" deploy unit keeps.data\n", "a field the owner declares names the owner")
+	needs := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase}})}
+	provided := commented(t, foreignDoc(t, needs, map[string]any{keyProvider: map[string]any{capDatabase: dbCoords}}))
+	assert.Contains(t, provided, "image: ${O9S_POSTGRESQL_IMAGE}  # "+dbCoords+" ← org.projectfile.bridge.compose.example.providers."+capDatabase+"\n")
 }

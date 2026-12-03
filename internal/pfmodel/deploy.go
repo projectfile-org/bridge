@@ -142,6 +142,29 @@ func GetDeployUnits(doc *projectfile.Document, configuration string) ([]DeployUn
 	return out, nil
 }
 
+// DeployOrigin is the key that declares a unit's field in one configuration: the overlay's, else default's, "" when neither does.
+func DeployOrigin(doc *projectfile.Document, configuration, unit, field string) string {
+	m, _, _ := lookupNS(doc, DeployExtensionNS)
+	for _, name := range []string{configuration, DeployDefault} {
+		units, _ := m[name].(map[string]any)
+		um, _ := units[unit].(map[string]any)
+		if um[field] != nil {
+			return fmt.Sprintf("%s.%s.%s.%s", DeployExtensionNS, name, unit, field)
+		}
+	}
+	return ""
+}
+
+// HealthOrigin is the key an artifact's health field is read from: its override, else the project-level one.
+func HealthOrigin(doc *projectfile.Document, artifact, field string) string {
+	m, _, _ := lookupNS(doc, HealthExtensionNS)
+	overrides, _ := m["artifacts"].(map[string]any)
+	if own, ok := overrides[artifact].(map[string]any); ok && own[field] != nil {
+		return fmt.Sprintf("%s.artifacts.%s.%s", HealthExtensionNS, artifact, field)
+	}
+	return HealthExtensionNS + "." + field
+}
+
 // ForeignDeployUnit builds a unit named name that runs another project by its coordinates, over the owner's own unit.
 func ForeignDeployUnit(doc *projectfile.Document, name, coords string) (DeployUnit, error) {
 	um, err := foreignUnit(doc, map[string]any{"runs": coords})

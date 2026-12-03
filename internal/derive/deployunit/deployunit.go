@@ -80,3 +80,20 @@ func SortedKeys[V any](m map[string]V) []string {
 	sort.Strings(out)
 	return out
 }
+
+// Origin is the key a unit's field was declared at in a configuration, or the rule that supplied it.
+func Origin(pf *projectfile.Document, configuration string, u pfmodel.DeployUnit, field string) string {
+	if key := pfmodel.DeployOrigin(pf, configuration, u.Name, field); key != "" {
+		return key
+	}
+	if !pfmodel.IsCoordinates(u.Runs) && u.Implicit {
+		return "implicit unit"
+	}
+	if !pfmodel.IsCoordinates(u.Runs) {
+		return "unset"
+	}
+	if f, _ := pfmodel.ResolveForeign(pf, u.Runs); f.Owner == nil {
+		return pfmodel.ImagesNS + "." + f.Image + ".unit." + field
+	}
+	return u.Runs + " deploy unit " + field
+}

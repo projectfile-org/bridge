@@ -198,3 +198,24 @@ func TestGetDeployUnitsNeedProtocols(t *testing.T) {
 	assert.Equal(t, protoMySQL, many.ProtocolValue(), "an unmapped protocol passes as is")
 	assert.Contains(t, fills, "protocol", "parsing never mutates the document")
 }
+
+func TestDeployOriginOverlayThenDefault(t *testing.T) {
+	const web = "web"
+	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.DeployExtensionNS: map[string]any{
+		pfmodel.DeployDefault: map[string]any{web: map[string]any{keyShape: shapeSingleton, keySize: "nano"}},
+		implicitConfig:        map[string]any{web: map[string]any{keySize: "2xlarge"}},
+	}}}
+	assert.Equal(t, pfmodel.DeployExtensionNS+"."+implicitConfig+".web.size", pfmodel.DeployOrigin(doc, implicitConfig, web, keySize), "the overlay declares it")
+	assert.Equal(t, pfmodel.DeployExtensionNS+".default.web.shape", pfmodel.DeployOrigin(doc, implicitConfig, web, keyShape), "default declares it")
+	assert.Empty(t, pfmodel.DeployOrigin(doc, implicitConfig, web, keyNeeds), "nobody declares it")
+	assert.Empty(t, pfmodel.DeployOrigin(doc, implicitConfig, "worker", keyShape), "no such unit")
+}
+
+func TestHealthOriginOverrideThenProject(t *testing.T) {
+	doc := &projectfile.Document{Extensions: map[string]any{pfmodel.HealthExtensionNS: map[string]any{
+		keyStopTimeout: "PT5S",
+		keyArtifacts:   map[string]any{"app": map[string]any{keyStopTimeout: "PT9S"}},
+	}}}
+	assert.Equal(t, pfmodel.HealthExtensionNS+".artifacts.app.stop-timeout", pfmodel.HealthOrigin(doc, "app", keyStopTimeout))
+	assert.Equal(t, pfmodel.HealthExtensionNS+".stop-timeout", pfmodel.HealthOrigin(doc, "cli", keyStopTimeout))
+}
