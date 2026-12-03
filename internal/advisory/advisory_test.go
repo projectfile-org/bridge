@@ -30,6 +30,10 @@ func TestURLPicksTheOfficialDatabase(t *testing.T) {
 		"GO-2025-4007":            "https://pkg.go.dev/vuln/GO-2025-4007",
 		"RUSTSEC-2024-0001":       "https://osv.dev/vulnerability/RUSTSEC-2024-0001",
 		"GHSA-vvgc-356p-c3xw|a>b": "https://github.com/advisories/GHSA-vvgc-356p-c3xw",
+		"KSV-0116":                "https://avd.aquasec.com/misconfig/ksv-0116",
+		"AVD-KSV-0021":            "https://avd.aquasec.com/misconfig/avd-ksv-0021",
+		"DS-0002":                 "https://avd.aquasec.com/misconfig/ds-0002",
+		"DSA-5000-1":              "https://osv.dev/vulnerability/DSA-5000-1",
 		"lodash":                  "",
 		"cve-2026-1":              "",
 		"CVE-2026-1/../../etc":    "",
@@ -38,6 +42,28 @@ func TestURLPicksTheOfficialDatabase(t *testing.T) {
 	for id, want := range cases {
 		assert.Equal(t, want, URL(id), id)
 	}
+}
+
+func TestMisconfigMatchesOnlyTrivyCheckFamilies(t *testing.T) {
+	cases := map[string]bool{
+		"KSV-0021":            true,
+		"AVD-KSV-0021":        true,
+		"DS-0002":             true,
+		"DSA-5000-1":          false,
+		"CVE-2026-31608":      false,
+		"GHSA-vvgc-356p-c3xw": false,
+		"ksv-0021":            false,
+		"":                    false,
+	}
+	for id, want := range cases {
+		assert.Equal(t, want, Misconfig(id), id)
+	}
+}
+
+func TestNameSkipsMisconfigurations(t *testing.T) {
+	name, err := Name("KSV-0116", false)
+	assert.NoError(t, err)
+	assert.Empty(t, name)
 }
 
 func TestCompareOrdersDigitRunsByValue(t *testing.T) {

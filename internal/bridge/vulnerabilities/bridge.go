@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strconv"
 
+	"kiota.ch/projectfile/core/v2/pkg/genlog"
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
 	"projectfile.org/projectfile/bridge/v4/internal/advisory"
 	"projectfile.org/projectfile/bridge/v4/internal/bridge/core"
@@ -72,8 +73,12 @@ func (b Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output
 	if err != nil {
 		return core.Output{}, err
 	}
+	var suppress []pfmodel.VulnerabilitySuppress
+	if ext != nil {
+		suppress = b.reported(ext.Suppress)
+	}
 	// Source emptied (or namespace gone): every managed copy is stale and retires — deleted, except audit-ci.jsonc whose wrapper exits 1 on a missing --config file, rewritten to an empty allowlist instead.
-	if ext == nil || len(ext.Suppress) == 0 {
+	if len(suppress) == 0 {
 		var body []byte
 		if b.scanner == scannerAuditCI {
 			body = b.assemble(pf, nil, opts)
@@ -85,11 +90,21 @@ func (b Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output
 	if !enabledFor(ext, b.scanner) {
 		return core.Output{}, nil
 	}
-	body := b.assemble(pf, ext.Suppress, opts)
+	body := b.assemble(pf, suppress, opts)
 	if len(body) == 0 {
 		return core.Output{}, nil
 	}
 	return core.Output{Files: map[string][]byte{b.filename: body}}, nil
+}
+
+// reported keeps the entries this scanner can report: a trivy misconfiguration ID reaches .trivyignore only.
+func (b Bridge) reported(in []pfmodel.VulnerabilitySuppress) []pfmodel.VulnerabilitySuppress {
+	if b.scanner == scannerTrivy {
+		return in
+	}
+	out := slices.DeleteFunc(slices.Clone(in), func(e pfmodel.VulnerabilitySuppress) bool { return advisory.Misconfig(e.ID) })
+	genlog.Debug("vulnerability suppressions scoped", "scanner", b.scanner, "kept", len(out), "dropped", len(in)-len(out))
+	return out
 }
 
 // enabledFor reports whether this scanner should receive a file. An explicit

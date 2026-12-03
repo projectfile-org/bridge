@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -44,6 +45,12 @@ var databases = []struct{ prefix, page string }{
 	{"GO-", "https://pkg.go.dev/vuln/"},
 }
 
+// misconfigPrefixes are the trivy misconfiguration ID families, which no other scanner reports.
+var misconfigPrefixes = []string{"AVD-", "DS-", "KSV-"}
+
+// misconfigPage is Aqua’s page for a trivy misconfiguration, keyed by the lowercased ID.
+const misconfigPage = "https://avd.aquasec.com/misconfig/"
+
 // Key returns the advisory ID of a suppress entry, dropping an audit-ci `|path` suffix; "" when it names no advisory.
 func Key(id string) string {
 	id, _, _ = strings.Cut(id, "|")
@@ -53,11 +60,20 @@ func Key(id string) string {
 	return id
 }
 
+// Misconfig reports whether an ID names a trivy misconfiguration check rather than a vulnerability.
+func Misconfig(id string) bool {
+	key := Key(id)
+	return key != "" && slices.ContainsFunc(misconfigPrefixes, func(p string) bool { return strings.HasPrefix(key, p) })
+}
+
 // URL returns the official database page of an advisory ID, or "" when the ID names no advisory.
 func URL(id string) string {
 	key := Key(id)
 	if key == "" {
 		return ""
+	}
+	if Misconfig(key) {
+		return misconfigPage + strings.ToLower(key)
 	}
 	for _, db := range databases {
 		if strings.HasPrefix(key, db.prefix) {
@@ -107,10 +123,10 @@ func OneLine(s string) string {
 	return strings.TrimSpace(string(r[:maxNameRunes-1])) + "…"
 }
 
-// Name reads an advisory’s title from the local cache, else from osv.dev unless offline; a record OSV does not hold yields "" and no error.
+// Name reads an advisory’s title from the local cache, else from osv.dev unless offline; a misconfiguration or a record OSV does not hold yields "" and no error.
 func Name(id string, offline bool) (string, error) {
 	key := Key(id)
-	if key == "" {
+	if key == "" || Misconfig(key) {
 		return "", nil
 	}
 	if name := loadCached(key); name != "" {

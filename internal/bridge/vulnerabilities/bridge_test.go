@@ -147,6 +147,32 @@ func TestRenderEmptySuppressesNoFile(t *testing.T) {
 	}
 }
 
+// A trivy misconfiguration ID reaches .trivyignore only; vulnerability IDs still reach every scanner.
+func TestMisconfigReachesTrivyOnly(t *testing.T) {
+	doc := sampleDoc([]pfmodel.VulnerabilitySuppress{{ID: "KSV-0021"}, {ID: testCVE1}})
+	for _, s := range []string{scannerTrivy, scannerGrype, scannerOSV, scannerAuditCI} {
+		out, err := Bridge{scanner: s, filename: s}.Render(doc, core.Options{})
+		require.NoError(t, err)
+		body := string(out.Files[s])
+		assert.Contains(t, body, testCVE1, s)
+		assert.Equal(t, s == scannerTrivy, strings.Contains(body, "KSV-0021"), s)
+	}
+}
+
+// A list of misconfigurations alone retires every non-trivy file, as an empty source does.
+func TestMisconfigOnlyRetiresOtherScanners(t *testing.T) {
+	doc := sampleDoc([]pfmodel.VulnerabilitySuppress{{ID: "KSV-0116"}})
+	for _, s := range []string{scannerGrype, scannerOSV, scannerAuditCI} {
+		out, err := Bridge{scanner: s, filename: s}.Render(doc, core.Options{})
+		require.NoError(t, err)
+		assert.Empty(t, out.Files, s)
+		assert.Contains(t, out.Remove, s, s)
+	}
+	out, err := Bridge{scanner: scannerTrivy, filename: testTrivyIgnore}.Render(doc, core.Options{})
+	require.NoError(t, err)
+	assert.Contains(t, string(out.Files[testTrivyIgnore]), "https://avd.aquasec.com/misconfig/ksv-0116")
+}
+
 // `generate` opts a project out of scanners it does not run.
 func TestGenerateOptsOut(t *testing.T) {
 	suppress := []pfmodel.VulnerabilitySuppress{{ID: testCVE1}}
