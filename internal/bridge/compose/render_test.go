@@ -798,7 +798,6 @@ func TestRenderUnconfinedAndIPForward(t *testing.T) {
 	trust := map[string]any{"is": trustInside, keyRequires: []any{"unconfined", "ip-forward"}}
 	body := commented(t, doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: trust})}, nil))
 	for _, want := range []string{
-		"    security_opt:\n      # secure default\n      - no-new-privileges:true\n",
 		sourced("      ", "- seccomp=unconfined", "trust.requires unconfined ← org.projectfile.deploy.default.web.trust"),
 		"      - apparmor=unconfined\n",
 		"      - systempaths=unconfined\n",
@@ -807,6 +806,8 @@ func TestRenderUnconfinedAndIPForward(t *testing.T) {
 		assert.Contains(t, body, want)
 	}
 	assert.NotContains(t, body, "privileged", "unconfined keeps the default capabilities")
+	assert.NotContains(t, body, "cap_drop", "unconfined keeps the engine's default capability set")
+	assert.NotContains(t, body, "no-new-privileges", "a nested engine runs setuid helpers")
 	assert.Contains(t, renderString(t, doc(map[string]any{unitWeb: unit(nil)}, nil)), "security_opt: [no-new-privileges:true]\n", "an unconfined-free unit keeps the inline form")
 }
 

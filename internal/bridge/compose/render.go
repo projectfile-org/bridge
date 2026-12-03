@@ -50,7 +50,7 @@ var powers = map[string]func(*service){
 	"fuse-device":     func(s *service) { s.capAdd, s.devices = append(s.capAdd, "SYS_ADMIN"), append(s.devices, "/dev/fuse") },
 	"kernel-log":      func(s *service) { s.devices = append(s.devices, "/dev/kmsg") },
 	"privileged":      func(s *service) { s.privileged = true },
-	"unconfined":      func(s *service) { s.securityOpt = append(s.securityOpt, unconfined...) },
+	"unconfined":      func(s *service) { s.securityOpt, s.defaultCaps = append(s.securityOpt, unconfined...), true },
 	"ip-forward":      func(s *service) { s.sysctls = append(s.sysctls, "net.ipv4.ip_forward=1") },
 	"host-network":    func(s *service) { s.networkMode = "host" },
 	"host-pid":        func(s *service) { s.pid = "host" },
@@ -89,6 +89,7 @@ type service struct {
 	securityOpt, sysctls []string
 	groupAdd             []string
 	privileged           bool
+	defaultCaps          bool
 	networkMode, pid     string
 	environment          []pair
 	secrets, volumes     []string
@@ -921,12 +922,16 @@ func (w *writer) service(s service) {
 		w.line("    pid: "+s.pid, s.why["pid"])
 	}
 	w.list("command", quoted(s.command), s)
-	w.line("    cap_drop: [ALL]", s.why["cap_drop"])
+	if !s.defaultCaps {
+		w.line("    cap_drop: [ALL]", s.why["cap_drop"])
+	}
 	if len(s.securityOpt) == 0 {
 		w.line("    security_opt: [no-new-privileges:true]", s.why["security_opt"])
 	} else {
 		w.b.WriteString("    security_opt:\n")
-		w.line("      - no-new-privileges:true", s.why["security_opt"])
+		if !s.defaultCaps {
+			w.line("      - no-new-privileges:true", s.why["security_opt"])
+		}
 		for _, opt := range s.securityOpt {
 			w.line("      - "+opt, s.why["security_opt:"+opt])
 		}
