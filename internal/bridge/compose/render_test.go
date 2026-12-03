@@ -62,6 +62,8 @@ const (
 	protoPG     = "postgresql"
 	keyPorts    = "ports"
 	keyImage    = "image"
+	keyRequires = "requires"
+	keyTrust    = "trust"
 )
 
 // doc builds a document with one `app` artifact (an http port, a udp port, two settings), the given units and extras.
@@ -149,11 +151,11 @@ func TestMebibytesEdges(t *testing.T) {
 func TestRenderShapes(t *testing.T) {
 	once := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyShape: "once"})}, nil))
 	assert.Contains(t, once, `restart: "no"`)
-	for _, shape := range []string{"scheduled", "per-machine"} {
-		_, err := render(doc(map[string]any{unitWeb: unit(map[string]any{keyShape: shape, "every": "P1D"})}, nil), testConfig)
-		require.Error(t, err, shape)
-		assert.Contains(t, err.Error(), "org.projectfile.deploy.example.web.shape: compose cannot run a \""+shape+"\" unit")
-	}
+	machine := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyShape: "per-machine"})}, nil))
+	assert.Contains(t, machine, `restart: "unless-stopped"`, "a compose file runs on one machine, so per-machine is one container there")
+	_, err := render(doc(map[string]any{unitWeb: unit(map[string]any{keyShape: "scheduled", "every": "P1D"})}, nil), testConfig)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "org.projectfile.deploy.example.web.shape: compose cannot run a \"scheduled\" unit")
 }
 
 func TestRenderOffersByAudience(t *testing.T) {
@@ -234,11 +236,11 @@ func TestRenderRefusesKnownValueIntoSecret(t *testing.T) {
 }
 
 func TestRenderTrust(t *testing.T) {
-	trust := map[string]any{"is": "exposed", "requires": []any{"network-admin", "tun-device"}}
-	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{"trust": trust})}, nil))
+	trust := map[string]any{"is": "exposed", keyRequires: []any{"network-admin", "tun-device"}}
+	body := renderString(t, doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: trust})}, nil))
 	assert.Contains(t, body, "cap_add:\n      - NET_ADMIN\n    devices:\n      - /dev/net/tun\n")
-	bad := map[string]any{"is": "internal", "requires": []any{"raw-disk"}}
-	_, err := render(doc(map[string]any{unitWeb: unit(map[string]any{"trust": bad})}, nil), testConfig)
+	bad := map[string]any{"is": "internal", keyRequires: []any{"raw-disk"}}
+	_, err := render(doc(map[string]any{unitWeb: unit(map[string]any{keyTrust: bad})}, nil), testConfig)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `org.projectfile.deploy.example.web.trust.requires: compose cannot grant "raw-disk"`)
 }
@@ -306,10 +308,10 @@ func TestRenderOneFilePerConfiguration(t *testing.T) {
 
 func TestRenderNamesTheConfigurationThatFails(t *testing.T) {
 	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
-	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)["ci"] = map[string]any{unitWeb: map[string]any{keyShape: "per-machine"}}
+	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)["ci"] = map[string]any{unitWeb: map[string]any{keyShape: "scheduled"}}
 	_, err := renderAll(pf)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), `org.projectfile.deploy.ci.web.shape: compose cannot run a "per-machine" unit`)
+	assert.Contains(t, err.Error(), `org.projectfile.deploy.ci.web.shape: compose cannot run a "scheduled" unit`)
 	assert.NotContains(t, err.Error(), "deploy.example.")
 }
 
@@ -752,4 +754,26 @@ func TestRenderProvenanceForeignAndProviderUnits(t *testing.T) {
 	needs := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: capDatabase}})}
 	provided := commented(t, foreignDoc(t, needs, map[string]any{keyProvider: map[string]any{capDatabase: dbCoords}}))
 	assert.Contains(t, provided, "image: ${O9S_POSTGRESQL_IMAGE}  # "+dbCoords+" ← org.projectfile.bridge.compose.example.providers."+capDatabase+"\n")
+}
+
+func TestRenderHostPowers(t *testing.T) {
+	offers := map[string]any{offerAdmin: map[string]any{keyPort: portHTTP, "to": audienceOps}}
+	trust := map[string]any{"is": "internal", keyRequires: []any{"privileged", "host-network", "host-pid", "host-filesystem", "container-socket", "fuse-device", "kernel-log"}}
+	body := commented(t, doc(map[string]any{unitWeb: unit(map[string]any{keyOffers: offers, keyTrust: trust})}, nil))
+	for _, want := range []string{
+		"    privileged: true  # trust.requires privileged ← org.projectfile.deploy.default.web.trust\n",
+		"    network_mode: host  # trust.requires host-network ← org.projectfile.deploy.default.web.trust\n",
+		"    pid: host  # trust.requires host-pid ← org.projectfile.deploy.default.web.trust\n",
+		"      - /:/rootfs:ro  # trust.requires host-filesystem ← org.projectfile.deploy.default.web.trust\n",
+		"      - /sys:/host/sys:ro",
+		"      - /var/run/docker.sock:/var/run/docker.sock:ro  # trust.requires container-socket",
+		"    group_add:\n      - \"${DOCKER_GID:-995}\"  # trust.requires container-socket",
+		"      - SYS_ADMIN  # trust.requires fuse-device",
+		"      - /dev/fuse  # trust.requires fuse-device",
+		"      - /dev/kmsg  # trust.requires kernel-log",
+	} {
+		assert.Contains(t, body, want)
+	}
+	assert.NotContains(t, body, "ports:", "the host network publishes every port itself")
+	assert.NotContains(t, renderString(t, doc(map[string]any{unitWeb: unit(nil)}, nil)), "privileged", "no power is granted unless declared")
 }

@@ -45,9 +45,28 @@ const (
 
 // powers maps each `trust.requires` word to the compose grant it needs.
 var powers = map[string]func(*service){
-	"network-admin": func(s *service) { s.capAdd = append(s.capAdd, "NET_ADMIN") },
-	"tun-device":    func(s *service) { s.devices = append(s.devices, "/dev/net/tun") },
+	"network-admin":   func(s *service) { s.capAdd = append(s.capAdd, "NET_ADMIN") },
+	"tun-device":      func(s *service) { s.devices = append(s.devices, "/dev/net/tun") },
+	"fuse-device":     func(s *service) { s.capAdd, s.devices = append(s.capAdd, "SYS_ADMIN"), append(s.devices, "/dev/fuse") },
+	"kernel-log":      func(s *service) { s.devices = append(s.devices, "/dev/kmsg") },
+	"privileged":      func(s *service) { s.privileged = true },
+	"host-network":    func(s *service) { s.networkMode = "host" },
+	"host-pid":        func(s *service) { s.pid = "host" },
+	"host-filesystem": func(s *service) { s.volumes = append(s.volumes, hostFilesystem...) },
+	"container-socket": func(s *service) {
+		s.volumes, s.groupAdd = append(s.volumes, containerSocket), append(s.groupAdd, socketGroup)
+	},
 }
+
+// hostFilesystem mounts the host root, proc and sys read-only where node-exporter-style readers look for them.
+var hostFilesystem = []string{"/:/rootfs:ro", "/proc:/host/proc:ro", "/sys:/host/sys:ro"}
+
+const (
+	// containerSocket mounts the host's container engine read-only.
+	containerSocket = "/var/run/docker.sock:/var/run/docker.sock:ro"
+	// socketGroup joins the group owning the socket, the operator's DOCKER_GID or the common default.
+	socketGroup = `"${DOCKER_GID:-995}"`
+)
 
 // deploymentValue matches a `${name}` deployment value inside an offer's public name.
 var deploymentValue = regexp.MustCompile(`\$\{([a-z][a-z0-9-]*)\}`)
@@ -62,6 +81,9 @@ type service struct {
 	command              []string
 	stopGrace            string
 	capAdd, devices      []string
+	groupAdd             []string
+	privileged           bool
+	networkMode, pid     string
 	environment          []pair
 	secrets, volumes     []string
 	ports, networks      []string
@@ -216,7 +238,7 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	s.note("restart", "shape "+u.Shape+" ← "+l.field(u, "shape"))
 	genlog.Debug("compose: lowering unit", "unit", u.Name, "runs", u.Runs, "shape", u.Shape, "size", u.Size)
 	switch u.Shape {
-	case "singleton", "scalable":
+	case "singleton", "scalable", "per-machine":
 	case shapeOnce:
 		s.restart = "no"
 	default:
@@ -256,6 +278,9 @@ func (l *lowering) unit(u pfmodel.DeployUnit) service {
 	l.offers(&s, at, artifact, u.Offers, l.field(u, "offers"))
 	l.settings(&s, at, artifact, u.Needs, l.field(u, "needs"), l.artifactKey(u.Runs, artifact.Key))
 	l.env(&s, at, artifact, u)
+	if s.networkMode != "" && len(s.ports) > 0 {
+		genlog.Info("compose: a host-network unit publishes its ports itself", "unit", s.name, "ports", s.ports)
+	}
 	s.idle = u.Implicit && len(u.Offers) == 0 && u.Shape != shapeOnce
 	return s
 }
@@ -374,11 +399,17 @@ func (l *lowering) trust(s *service, at string, t pfmodel.DeployTrust, from stri
 			continue
 		}
 		grant(s)
-		for field, items := range map[string][]string{"cap_add": s.capAdd, "devices": s.devices} {
+		why := "trust.requires " + word + " ← " + from
+		for field, items := range map[string][]string{"cap_add": s.capAdd, "devices": s.devices, "volumes": s.volumes, "group_add": s.groupAdd} {
 			for _, item := range items {
 				if _, noted := s.why[field+":"+item]; !noted {
-					s.note(field+":"+item, "trust.requires "+word+" ← "+from)
+					s.note(field+":"+item, why)
 				}
+			}
+		}
+		for field, set := range map[string]bool{"privileged": s.privileged, "network_mode": s.networkMode != "", "pid": s.pid != ""} {
+			if _, noted := s.why[field]; set && !noted {
+				s.note(field, why)
 			}
 		}
 	}
@@ -839,11 +870,21 @@ func (w *writer) service(s service) {
 	if !s.writable {
 		w.line("    read_only: true", s.why["read_only"])
 	}
+	if s.privileged {
+		w.line("    privileged: true", s.why["privileged"])
+	}
+	if s.networkMode != "" {
+		w.line("    network_mode: "+s.networkMode, s.why["network_mode"])
+	}
+	if s.pid != "" {
+		w.line("    pid: "+s.pid, s.why["pid"])
+	}
 	w.list("command", quoted(s.command), s)
 	w.line("    cap_drop: [ALL]", s.why["cap_drop"])
 	w.line("    security_opt: [no-new-privileges:true]", s.why["security_opt"])
 	w.list("cap_add", s.capAdd, s)
 	w.list("devices", s.devices, s)
+	w.list("group_add", s.groupAdd, s)
 	w.list("tmpfs", s.tmpfs, s)
 	w.b.WriteString("    deploy:\n      resources:\n        limits:\n")
 	w.line(fmt.Sprintf("          cpus: %q", s.cpus), s.why["cpus"])
@@ -865,8 +906,10 @@ func (w *writer) service(s service) {
 	w.pairs("    environment:", "      ", s.environment, s.noted("environment:"))
 	w.list("secrets", s.secrets, s)
 	w.list("volumes", s.volumes, s)
-	w.list("ports", s.ports, s)
-	w.list("networks", s.networks, s)
+	if s.networkMode == "" {
+		w.list("ports", s.ports, s)
+		w.list("networks", s.networks, s)
+	}
 	w.pairs("    labels:", "      ", s.labels, s.noted("labels:"))
 }
 
