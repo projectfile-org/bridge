@@ -52,6 +52,8 @@ type DeployNeed struct {
 	Is     string
 	Speaks string
 	Fills  map[string]string
+	// Port is the provider port a renderer bound the need to, 0 until bound.
+	Port int
 }
 
 // DeployTrust is how far a unit is trusted and the powers it cannot run without.

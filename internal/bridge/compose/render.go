@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/genlog"
@@ -385,6 +386,9 @@ func (l *lowering) settings(s *service, at string, artifact pfmodel.Artifact, ne
 		if setting, ok := n.Fills["host"]; ok {
 			literal[setting] = target
 		}
+		if setting, ok := n.Fills["port"]; ok {
+			l.unitPort(at+".needs."+n.Name+".fills.port", n, setting, literal)
+		}
 		for secret, setting := range l.sharedSecrets(target, n.Fills) {
 			shared[setting] = secret
 		}
@@ -420,6 +424,16 @@ func secretMount(source, target string) string {
 		return source
 	}
 	return "source: " + source + "\n        target: " + target
+}
+
+// unitPort fills a port setting with the provider port the need was bound to, failing when no provider chose one.
+func (l *lowering) unitPort(at string, n pfmodel.DeployNeed, setting string, literal map[string]string) {
+	genlog.Debug("compose: need port", "need", at, "port", n.Port)
+	if n.Port == 0 {
+		l.fail("%s: compose cannot tell which port of %q the need dials", at, n.Is)
+		return
+	}
+	literal[setting] = strconv.Itoa(n.Port)
 }
 
 // address fills the host and port parts of a need bound to a running server's `host[:port]`.
@@ -486,9 +500,11 @@ func provide(pf *projectfile.Document, configuration string, units []pfmodel.Dep
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", at, err)
 			}
-			if !pfmodel.Fits(f.Artifact, n) {
+			port, fits := pfmodel.FittingPort(f.Artifact, n)
+			if !fits {
 				return nil, fmt.Errorf("%s: %s provides no %s speaking %q for need %s.%s", at, coords, n.Is, n.Speaks, units[i].Name, n.Name)
 			}
+			units[i].Needs[j].Port = port.Port
 			if !named[key] {
 				u, err := pfmodel.ForeignDeployUnit(pf, key, coords)
 				if err != nil {

@@ -160,6 +160,12 @@ func ownedUnit(f Foreign) map[string]any {
 
 // Fits reports whether an artifact meets a need: a port speaking its protocol that provides its capability, or one that declares neither.
 func Fits(a Artifact, n DeployNeed) bool {
+	_, ok := FittingPort(a, n)
+	return ok
+}
+
+// FittingPort is the first port of an artifact that meets a need, as Fits judges it.
+func FittingPort(a Artifact, n DeployNeed) (ArtifactPort, bool) {
 	for _, p := range a.Ports {
 		speaks := n.Speaks == "" || p.Speaks == "" || p.Speaks == n.Speaks
 		provides := len(p.Provides) == 0 || slices.Contains(p.Provides, n.Is)
@@ -170,7 +176,7 @@ func Fits(a Artifact, n DeployNeed) bool {
 		if p.Speaks == "" || len(p.Provides) == 0 {
 			genlog.Warn("provider port declares no speaks or provides, accepted unchecked", "artifact", a.Key, "port", p.Port, "need", n.Name)
 		}
-		return true
+		return p, true
 	}
-	return false
+	return ArtifactPort{}, false
 }

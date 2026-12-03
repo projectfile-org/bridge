@@ -534,3 +534,17 @@ func TestRenderProviderRefusesAnotherProtocol(t *testing.T) {
 	_, err := render(ownerDoc(t, typedOwner, units, map[string]any{keyProvider: map[string]any{"mysql": dbCoords}}), testConfig)
 	require.ErrorContains(t, err, `providers.mysql: me.dbuho.o9s/postgresql provides no relational-database speaking "mysql" for need web.store`)
 }
+
+func TestRenderProviderFillsItsPort(t *testing.T) {
+	need := map[string]any{"is": capDatabase, keySpeaks: protoPG, keyFills: map[string]any{keyPort: keyHost}}
+	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
+	body := renderString(t, ownerDoc(t, typedOwner, units, map[string]any{keyProvider: map[string]any{protoPG: dbCoords}}))
+	assert.Contains(t, body, "APP_DB_HOST: \"5432\"", "a port fill takes the provider port that met the need")
+}
+
+func TestRenderUnitNeedPortUnknown(t *testing.T) {
+	need := map[string]any{"is": "unit:db", keyFills: map[string]any{keyPort: keyHost}}
+	units := map[string]any{"db": unit(nil), unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
+	_, err := render(doc(units, nil), testConfig)
+	require.ErrorContains(t, err, `needs.store.fills.port: compose cannot tell which port of "unit:db" the need dials`)
+}
