@@ -387,7 +387,9 @@ func TestRenderRefusesBackupNorm(t *testing.T) {
 func TestRenderNeedsVersionAndImage(t *testing.T) {
 	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
 	pf.Identity.Version = ""
-	renderErr(t, pf, "helm needs identity.version")
+	files, err := render(pf)
+	require.NoError(t, err, "an unreleased project renders no chart rather than failing")
+	assert.Nil(t, files)
 	pf = doc(map[string]any{unitWeb: unit(nil)}, nil)
 	delete(pf.Extensions, pfmodel.SinksExtensionNS)
 	delete(pf.Extensions, pfmodel.ImageExtensionNS)

@@ -108,7 +108,8 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 		return nil, err
 	}
 	if pf.Identity.Version == "" {
-		return nil, fmt.Errorf("%s: helm needs identity.version for the chart version", deployNS)
+		genlog.Warn("helm: no chart before the first release, identity.version is unset", "project", pf.Identity.Name, "units", len(units))
+		return nil, nil
 	}
 	ref := deployunit.PrimaryRef(pf)
 	l := &lowering{pf: pf, config: pfmodel.DeployDefault, artifacts: map[string]pfmodel.Artifact{}, tag: releaseTag(pf), gateway: gatewayOption(pf), provenance: provenanceOption(pf)}
