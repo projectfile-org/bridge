@@ -34,6 +34,7 @@ const (
 	keyNeeds          = "needs"
 	keyAddress        = "address"
 	keySpeaks         = "speaks"
+	keyName           = "name"
 )
 
 type libValues struct {
@@ -203,9 +204,9 @@ func write(pf *projectfile.Document, c chart) map[string][]byte {
 	at := root + "/" + c.name + "/"
 	inner := reuseInner(pf)
 	return map[string][]byte{
-		"Chart.yaml":                 yamlFile(pf, at+"Chart.yaml", meta(pf, c)),
-		"values.yaml":                yamlFile(pf, at+"values.yaml", map[string]libValues{libraryName: c.values}),
-		"ci/test-values.yaml":        yamlFile(pf, at+"ci/test-values.yaml", ciValues(c)),
+		"Chart.yaml":                 yamlFile(pf, at+"Chart.yaml", meta(pf, c), nil),
+		"values.yaml":                yamlFile(pf, at+"values.yaml", map[string]libValues{libraryName: c.values}, c.why),
+		"ci/test-values.yaml":        yamlFile(pf, at+"ci/test-values.yaml", ciValues(c), nil),
 		"values.schema.json":         schema(c),
 		"values.schema.json.license": []byte(inner),
 		"templates/all.tpl":          []byte("{{- /*\n" + inner + core.Provenance(at+"templates/all.tpl", "helm", deployNS) + "\n*/ -}}\n{{ include \"projectfile.all\" . }}\n"),
@@ -231,14 +232,64 @@ func reuseInner(pf *projectfile.Document) string {
 	return b.String()
 }
 
-func yamlFile(pf *projectfile.Document, path string, body any) []byte {
+// yamlFile encodes body under the banner, each value under the library key commented with its source from why.
+func yamlFile(pf *projectfile.Document, path string, body any, why map[string]string) []byte {
 	var b bytes.Buffer
 	b.WriteString(core.YAMLDocStart + banner(pf, path))
+	var node yaml.Node
+	_ = node.Encode(body)
+	annotate(&node, "", why)
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(2)
-	_ = enc.Encode(body)
+	_ = enc.Encode(&node)
 	_ = enc.Close()
-	return b.Bytes()
+	return bytes.ReplaceAll(b.Bytes(), []byte(" "+sourceMark), []byte("  #"))
+}
+
+// annotate ends the line of each value whose path under the library key has a source; a list entry's path segment is its name or value.
+// sourceMark tags a provenance comment so the encoder's one space before it can widen to the two yamllint asks for.
+const sourceMark = "#\u2063"
+
+func annotate(n *yaml.Node, path string, why map[string]string) {
+	if len(why) == 0 {
+		return
+	}
+	children := n.Content
+	for i := 0; n.Kind == yaml.MappingNode && i+1 < len(children); i += 2 {
+		key, value := children[i], children[i+1]
+		at := strings.TrimPrefix(strings.TrimPrefix(path+"."+key.Value, "."), libraryName+".")
+		comment(key, value, why[at])
+		annotate(value, at, why)
+	}
+	for _, item := range children {
+		if n.Kind != yaml.SequenceNode {
+			break
+		}
+		name, line := entry(item)
+		comment(line, line, why[path+"."+name])
+		annotate(item, path+"."+name, why)
+	}
+}
+
+// comment puts a source on a scalar value's line, or after the key of a block value.
+func comment(key, value *yaml.Node, why string) {
+	switch {
+	case why == "":
+	case value.Kind == yaml.ScalarNode:
+		value.LineComment = sourceMark + " " + why
+	default:
+		key.LineComment = sourceMark + " " + why
+	}
+}
+
+// entry names a list entry by its value or its `name` field, with the node whose line carries the comment.
+func entry(item *yaml.Node) (string, *yaml.Node) {
+	for i := 0; item.Kind == yaml.MappingNode && i+1 < len(item.Content); i += 2 {
+		if item.Content[i].Value == keyName {
+			return item.Content[i+1].Value, item.Content[i+1]
+		}
+	}
+	return item.Value, item
 }
 
 // meta is Chart.yaml: the project version for chart and app, the library as the one dependency.

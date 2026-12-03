@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -36,7 +37,6 @@ const (
 )
 
 const (
-	keyName     = "name"
 	keyShape    = "shape"
 	keyRuns     = "runs"
 	keyOffers   = "offers"
@@ -62,6 +62,7 @@ const (
 	keyFills    = "fills"
 	keyPassword = "password"
 	needStore   = "store"
+	keyKeeps    = "keeps"
 )
 
 // doc builds a document at version 1.2.3 with one `app` artifact (an http port, a udp port, a secret password setting) and the given units.
@@ -104,10 +105,13 @@ func renderFiles(t *testing.T, pf *projectfile.Document) map[string]string {
 	require.NoError(t, err)
 	out := map[string]string{}
 	for k, v := range files {
-		out[k] = string(v)
+		out[k] = trailing.ReplaceAllString(string(v), "")
 	}
 	return out
 }
+
+// trailing matches one provenance comment at the end of a generated line.
+var trailing = regexp.MustCompile(`(?m)  # .*$`)
 
 func renderErr(t *testing.T, pf *projectfile.Document, want string) {
 	t.Helper()
@@ -139,7 +143,7 @@ func TestRenderEveryFileIsManaged(t *testing.T) {
 
 func TestRenderValues(t *testing.T) {
 	keeps := map[string]any{"data": map[string]any{"at": "/app/data", "worth": "rebuildable"}}
-	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{"keeps": keeps, keySize: "nano"})}, nil))
+	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyKeeps: keeps, keySize: "nano"})}, nil))
 	values := files[webValues]
 	for _, want := range []string{
 		"  component: web\n  image:\n    repository: registry.test:5000/o/app\n    tag: 1.2.3\n    digest: \"\"\n",
@@ -360,7 +364,7 @@ func TestRenderTrust(t *testing.T) {
 
 func TestRenderRefusesBackupNorm(t *testing.T) {
 	keeps := map[string]any{"logs": map[string]any{"at": "/app/logs", "backup": map[string]any{"keep": "P30D"}}}
-	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{"keeps": keeps})}, nil), "org.projectfile.deploy.default.web.keeps.logs: helm cannot lower an explicit backup norm yet")
+	renderErr(t, doc(map[string]any{unitWeb: unit(map[string]any{keyKeeps: keeps})}, nil), "org.projectfile.deploy.default.web.keeps.logs: helm cannot lower an explicit backup norm yet")
 }
 
 func TestRenderNeedsVersionAndImage(t *testing.T) {
@@ -602,4 +606,45 @@ func TestRenderUnitEnv(t *testing.T) {
 func TestRenderUnitEnvRefusesASettingsVariable(t *testing.T) {
 	pf := doc(map[string]any{unitWeb: unit(map[string]any{keyEnv: map[string]any{envDBPassword: "x"}})}, nil)
 	renderErr(t, pf, `web.env.APP_DB_PASSWORD: a setting of artifact "app" already delivers it`)
+}
+
+// commentedFiles renders every chart file with its provenance comments kept.
+func commentedFiles(t *testing.T, pf *projectfile.Document) map[string]string {
+	t.Helper()
+	files, err := render(pf)
+	require.NoError(t, err)
+	out := map[string]string{}
+	for k, v := range files {
+		out[k] = string(v)
+	}
+	return out
+}
+
+func TestRenderProvenanceNamesEachSource(t *testing.T) {
+	keeps := map[string]any{"data": map[string]any{"at": "/app/data", "worth": "rebuildable"}}
+	pf := doc(map[string]any{unitWeb: unit(map[string]any{keyKeeps: keeps})}, nil)
+	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)["ci"] = map[string]any{unitWeb: map[string]any{keySize: "large"}}
+	files := commentedFiles(t, pf)
+	for _, want := range []string{
+		"    repository: registry.test:5000/o/app  # primary ref of " + pfmodel.SinksExtensionNS + "\n",
+		"  size: small  # default size\n",
+		"    data:  # org.projectfile.deploy.default.web.keeps.data\n",
+		"    readiness:  # org.projectfile.health.readiness\n",
+		"      - app.db.password  # org.projectfile.artifacts.app.settings.password\n",
+		"    - name: tmp  # a quarter of the memory, size small\n",
+	} {
+		assert.Contains(t, files[webValues], want)
+	}
+	overlay := files[".helm/app/values/ci.yaml"]
+	assert.Contains(t, overlay, "  size: large  # org.projectfile.deploy.ci.web.size\n", "an overlay names the configuration that changed it")
+	assert.NotContains(t, files[webCI], "  # ", "test values carry no provenance")
+}
+
+func TestRenderProvenanceOff(t *testing.T) {
+	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
+	pf.Extensions[pfmodel.BridgeExtensionNS] = map[string]any{"helm": map[string]any{"provenance": false}}
+	for name, body := range commentedFiles(t, pf) {
+		assert.Equal(t, trailing.ReplaceAllString(body, ""), body, "%s: provenance: false writes no trailing comment", name)
+	}
+	assert.Contains(t, commentedFiles(t, doc(map[string]any{unitWeb: unit(nil)}, nil))[webValues], "  # ", "comments are on by default")
 }

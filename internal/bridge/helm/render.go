@@ -48,6 +48,16 @@ type chart struct {
 	values   libValues
 	secrets  []string
 	hostless []string
+	// why maps a values path under the library key to the source its value came from.
+	why map[string]string
+}
+
+// note records where the value at a values path came from.
+func (c *chart) note(path, why string) {
+	if c.why == nil {
+		c.why = map[string]string{}
+	}
+	c.why[path] = why
 }
 
 // lowering carries what every unit reads while it lowers.
@@ -57,7 +67,9 @@ type lowering struct {
 	repo, tag string
 	gateway   map[string]string
 	artifacts map[string]pfmodel.Artifact
-	errs      []error
+	// provenance ends each generated values line with its source.
+	provenance bool
+	errs       []error
 }
 
 // render returns every file of every unit chart, nil when the project declares no deploy unit.
@@ -75,7 +87,7 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 		return nil, fmt.Errorf("%s: helm needs identity.version for the chart version", deployNS)
 	}
 	ref := deployunit.PrimaryRef(pf)
-	l := &lowering{pf: pf, config: pfmodel.DeployDefault, artifacts: map[string]pfmodel.Artifact{}, tag: releaseTag(pf), gateway: gatewayOption(pf)}
+	l := &lowering{pf: pf, config: pfmodel.DeployDefault, artifacts: map[string]pfmodel.Artifact{}, tag: releaseTag(pf), gateway: gatewayOption(pf), provenance: provenanceOption(pf)}
 	if l.repo = repository(ref); l.repo == "" {
 		return nil, fmt.Errorf("%s: helm needs an image, and org.projectfile.sinks composes no primary ref", deployNS)
 	}
@@ -99,12 +111,18 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 	}
 	files := map[string][]byte{}
 	for _, c := range charts {
+		if !l.provenance {
+			c.why = nil
+		}
 		for name, body := range write(pf, c) {
 			files[root+"/"+c.name+"/"+name] = body
 		}
-		for config, values := range overlays[c.unit] {
+		for config, o := range overlays[c.unit] {
 			path := root + "/" + c.name + "/" + configValues(config)
-			files[path] = yamlFile(pf, path, values)
+			if !l.provenance {
+				o.why = nil
+			}
+			files[path] = yamlFile(pf, path, map[string]any{libraryName: o.values}, o.why)
 		}
 	}
 	return files, nil
@@ -116,7 +134,7 @@ func configValues(config string) string {
 }
 
 // configurations lowers every configuration but default, returning per unit and configuration what it changes over default.
-func (l *lowering) configurations(charts []chart) (map[string]map[string]any, error) {
+func (l *lowering) configurations(charts []chart) (map[string]map[string]overlay, error) {
 	names, err := pfmodel.GetDeployConfigurations(l.pf)
 	if err != nil {
 		return nil, err
@@ -125,7 +143,7 @@ func (l *lowering) configurations(charts []chart) (map[string]map[string]any, er
 	for _, c := range charts {
 		base[c.unit] = c
 	}
-	out := map[string]map[string]any{}
+	out := map[string]map[string]overlay{}
 	for _, config := range names {
 		units, err := pfmodel.GetDeployUnits(l.pf, config)
 		if err != nil {
@@ -140,15 +158,31 @@ func (l *lowering) configurations(charts []chart) (map[string]map[string]any, er
 				l.fail("%s.%s.%s: helm renders a chart per default unit, and default has no %q", deployNS, config, u.Name, u.Name)
 				continue
 			}
-			values := map[string]any{libraryName: diffMaps(toMap(from.values), toMap(cl.unit(u).values))}
+			c := cl.unit(u)
 			if out[u.Name] == nil {
-				out[u.Name] = map[string]any{}
+				out[u.Name] = map[string]overlay{}
 			}
-			out[u.Name][config] = values
+			out[u.Name][config] = overlay{diffMaps(toMap(from.values), toMap(c.values)), c.why}
 		}
 		l.errs = append(l.errs, cl.errs...)
 	}
 	return out, nil
+}
+
+// overlay is what one configuration changes over default in a chart's values, and the source of each change.
+type overlay struct {
+	values map[string]any
+	why    map[string]string
+}
+
+// provenanceOption reads org.projectfile.bridge.helm.provenance, on unless false.
+func provenanceOption(pf *projectfile.Document) bool {
+	raw, _ := projectfile.LookupExtension(pf, pfmodel.BridgeExtensionNS)
+	m, _ := raw.(map[string]any)
+	h, _ := m["helm"].(map[string]any)
+	on, set := h["provenance"].(bool)
+	genlog.Debug("helm: provenance comments", "on", on || !set)
+	return on || !set
 }
 
 // chartName is the project name for a project's only unit, else the project name joined with the unit's.
@@ -199,6 +233,8 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 	v := &c.values
 	v.Component, v.Shape, v.Size = u.Name, u.Shape, u.Size
 	v.Image = libImage{Repository: l.repo, Tag: l.tag}
+	c.note("component", "unit name ← "+deployNS+"."+l.config)
+	c.note("shape", deployunit.Origin(l.pf, l.config, u, "shape"))
 	genlog.Debug("helm: lowering unit", "unit", u.Name, "runs", u.Runs, "shape", u.Shape, "size", u.Size)
 	if !shapes[u.Shape] {
 		l.fail("%s.shape: helm cannot run a %q unit yet", at, u.Shape)
@@ -209,11 +245,19 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 		return c
 	}
 	c.artifact, c.summary, v.Image = artifact.Key, artifact.Summary, image
+	c.note("image.repository", "primary ref of "+pfmodel.SinksExtensionNS)
+	c.note("image.tag", "identity.version")
+	if pfmodel.IsCoordinates(u.Runs) {
+		c.note("image.repository", "primary ref of "+u.Runs+" ← "+deployunit.Origin(l.pf, l.config, u, "runs"))
+		c.note("image.tag", "identity.version of "+u.Runs)
+	}
 	if v.Image.Repository == "" {
 		l.fail("%s.runs: helm needs an image, and the sinks of %q compose no primary ref", at, u.Runs)
 	}
+	c.note("size", deployunit.Origin(l.pf, l.config, u, "size"))
 	if v.Size == "" {
 		v.Size = deployunit.DefaultSize
+		c.note("size", "default size")
 	}
 	p, ok := deployunit.Presets[v.Size]
 	if !ok {
@@ -221,19 +265,30 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 		p = deployunit.Presets[deployunit.DefaultSize]
 	}
 	v.Scratch = []libScratch{{"tmp", "/tmp", mebibytes(p.MemoryMiB / 4)}, {"b19", "/run/b19", mebibytes(p.MemoryMiB / 8)}}
-	l.health(v, doc, artifact.Key)
-	l.trust(v, at, u.Trust)
-	l.keeps(v, at, u.Keeps)
-	l.offers(&c, at, artifact, u.Offers)
-	l.settings(&c, at, artifact, u.Needs)
+	c.note("scratch.tmp", "a quarter of the memory, size "+v.Size)
+	c.note("scratch.b19", "an eighth of the memory, size "+v.Size)
+	l.health(&c, doc, artifact.Key, u.Runs)
+	l.trust(&c, at, u.Trust, deployunit.Origin(l.pf, l.config, u, "trust"))
+	l.keeps(&c, at, u.Keeps, deployunit.Origin(l.pf, l.config, u, "keeps"))
+	l.offers(&c, at, artifact, u.Offers, deployunit.Origin(l.pf, l.config, u, "offers"))
+	l.settings(&c, at, artifact, u.Needs, deployunit.Origin(l.pf, l.config, u, "needs"), l.artifactKey(u.Runs, artifact.Key))
 	if name := u.EnvClash(artifact); name != "" {
 		l.fail("%s.env.%s: a setting of artifact %q already delivers it", at, name, artifact.Key)
 	}
 	for _, name := range deployunit.SortedKeys(u.Env) {
 		genlog.Debug("helm: unit env", "unit", c.unit, "env", name)
 		c.values.Env = append(c.values.Env, libEnv{Name: name, Value: u.Env[name]})
+		c.note("env."+name, deployunit.Origin(l.pf, l.config, u, "env")+"."+name)
 	}
 	return c
+}
+
+// artifactKey is the key an artifact is declared at: the project's own, or the owner project's.
+func (l *lowering) artifactKey(runs, key string) string {
+	if pfmodel.IsCoordinates(runs) {
+		return runs + " " + pfmodel.ArtifactsExtensionNS + "." + key
+	}
+	return pfmodel.ArtifactsExtensionNS + "." + key
 }
 
 // owner is the document, artifact and image a unit runs: the project's own, or a foreign project's published image.
@@ -259,7 +314,11 @@ func (l *lowering) owner(runs string) (*projectfile.Document, pfmodel.Artifact, 
 }
 
 // health lowers the readiness and liveness checks to probes, answers to the helm test, and stop-timeout to the grace period.
-func (l *lowering) health(v *libValues, doc *projectfile.Document, artifact string) {
+func (l *lowering) health(c *chart, doc *projectfile.Document, artifact, runs string) {
+	v, owner := &c.values, ""
+	if pfmodel.IsCoordinates(runs) {
+		owner = runs + " "
+	}
 	ready, err := pfmodel.Readiness(doc, artifact)
 	if err != nil {
 		l.fail("%s: helm cannot read readiness: %v", pfmodel.HealthExtensionNS, err)
@@ -275,9 +334,12 @@ func (l *lowering) health(v *libValues, doc *projectfile.Document, artifact stri
 	genlog.Debug("helm: probes", "artifact", artifact, "readiness", ready, "liveness", live, "answers", answers)
 	if len(ready)+len(live) > 0 {
 		v.Probes = &libProbes{Readiness: ready, Liveness: live}
+		c.note("probes.readiness", owner+pfmodel.HealthOrigin(doc, artifact, "readiness"))
+		c.note("probes.liveness", owner+pfmodel.HealthOrigin(doc, artifact, "liveness"))
 	}
 	if len(answers) > 0 {
 		v.Test = &libTest{Command: answers}
+		c.note("test.command", owner+pfmodel.HealthOrigin(doc, artifact, "answers"))
 	}
 	grace, err := pfmodel.StopGrace(doc, artifact)
 	if err != nil {
@@ -285,16 +347,19 @@ func (l *lowering) health(v *libValues, doc *projectfile.Document, artifact stri
 	}
 	genlog.Debug("helm: grace period", "artifact", artifact, "grace", grace)
 	v.GracePeriod = int(grace.Seconds())
+	c.note("terminationGracePeriodSeconds", fmt.Sprintf("%s%s plus %s", owner, pfmodel.HealthOrigin(doc, artifact, "stop-timeout"), pfmodel.StopGraceMargin))
 }
 
 // trust adds each required power as a capability or a host device, failing on a word helm cannot grant.
-func (l *lowering) trust(v *libValues, at string, t pfmodel.DeployTrust) {
+func (l *lowering) trust(c *chart, at string, t pfmodel.DeployTrust, from string) {
+	v := &c.values
 	for _, word := range t.Requires {
 		capability, ok := capabilities[word]
 		device, isDevice := devices[word]
 		genlog.Debug("helm: trust power", "unit", v.Component, "power", word, "capability", ok, "device", device)
 		if isDevice {
 			v.Devices = append(v.Devices, device)
+			c.note("devices."+device, "trust.requires "+word+" ← "+from)
 			continue
 		}
 		if !ok {
@@ -302,11 +367,13 @@ func (l *lowering) trust(v *libValues, at string, t pfmodel.DeployTrust) {
 			continue
 		}
 		v.Capabilities = append(v.Capabilities, capability)
+		c.note("capabilities."+capability, "trust.requires "+word+" ← "+from)
 	}
 }
 
 // keeps lowers each kept path to a persistence entry carrying its worth class.
-func (l *lowering) keeps(v *libValues, at string, keeps []pfmodel.DeployKeep) {
+func (l *lowering) keeps(c *chart, at string, keeps []pfmodel.DeployKeep, from string) {
+	v := &c.values
 	for _, k := range keeps {
 		genlog.Debug("helm: keep", "unit", v.Component, "keep", k.Name, "at", k.At, "worth", k.Worth, "backup", len(k.Backup))
 		if k.Worth == "" {
@@ -317,14 +384,16 @@ func (l *lowering) keeps(v *libValues, at string, keeps []pfmodel.DeployKeep) {
 			v.Persistence = map[string]libPersist{}
 		}
 		v.Persistence[k.Name] = libPersist{Path: k.At, Worth: k.Worth}
+		c.note("persistence."+k.Name, from+"."+k.Name)
 	}
 }
 
 // offers lowers each offer by audience: the client label for units, nothing for operators, an HTTPRoute for a public name, the public Service for a nameless public or peer port.
-func (l *lowering) offers(c *chart, at string, artifact pfmodel.Artifact, offers []pfmodel.DeployOffer) {
+func (l *lowering) offers(c *chart, at string, artifact pfmodel.Artifact, offers []pfmodel.DeployOffer, from string) {
 	v := &c.values
 	for _, o := range offers {
 		field := at + ".offers." + o.Name
+		why := from + "." + o.Name + ", to " + o.To
 		port, ok := deployunit.NamedPort(artifact, o.Port)
 		genlog.Debug("helm: offer", "unit", c.unit, "offer", o.Name, "port", o.Port, "to", o.To, "at", o.At, "on", o.On)
 		if !ok {
@@ -344,16 +413,19 @@ func (l *lowering) offers(c *chart, at string, artifact pfmodel.Artifact, offers
 			continue
 		case o.To == audienceAll && o.At != "":
 			l.route(c, o)
+			c.note("routes."+o.Name, why+" at "+o.At)
 		case public:
 			if !v.publish(o.Port, cmp.Or(o.On, port.Port)) {
 				l.fail("%s.on: helm publishes port %q once, and another offer puts it on %d", field, o.Port, v.Public.Ports[o.Port])
 				continue
 			}
+			c.note("public.ports."+o.Port, why)
 		case o.To != audienceUnit && o.To != audienceOps:
 			l.fail("%s.to: helm cannot offer to %q yet", field, o.To)
 			continue
 		}
 		v.addPort(port)
+		c.note("ports."+port.Name, pfmodel.ArtifactsExtensionNS+"."+artifact.Key+".ports, offered by "+why)
 	}
 }
 
@@ -363,13 +435,13 @@ func gatewayOption(pf *projectfile.Document) map[string]string {
 	m, _ := raw.(map[string]any)
 	h, _ := m["helm"].(map[string]any)
 	g, _ := h["gateway"].(map[string]any)
-	name, _ := g["name"].(string)
+	name, _ := g[keyName].(string)
 	namespace, _ := g["namespace"].(string)
 	genlog.Debug("helm: gateway option", "name", name, "namespace", namespace)
 	if name == "" {
 		return nil
 	}
-	ref := map[string]string{"name": name}
+	ref := map[string]string{keyName: name}
 	if namespace != "" {
 		ref["namespace"] = namespace
 	}
@@ -404,14 +476,22 @@ func (l *lowering) route(c *chart, o pfmodel.DeployOffer) {
 }
 
 // settings delivers every artifact setting: a key of the mounted Secret, or a literal a unit need fills.
-func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, needs []pfmodel.DeployNeed) {
+func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, needs []pfmodel.DeployNeed, from, key string) {
 	v := &c.values
 	literal := map[string]string{}
+	// filled maps each setting a need fills to that need's key.
+	filled := map[string]string{}
+	for _, n := range needs {
+		for _, setting := range n.Fills {
+			filled[setting] = cmp.Or(filled[setting], from+"."+n.Name)
+		}
+	}
 	for _, n := range needs {
 		target, isUnit := strings.CutPrefix(n.Is, unitPrefix)
 		genlog.Debug("helm: need", "unit", c.unit, "need", n.Name, "is", n.Is, "fills", len(n.Fills))
 		if n.Is == needInternet {
 			v.policy().Internet = true
+			c.note("networkPolicy.internet", from+"."+n.Name)
 			continue
 		}
 		if !isUnit && n.Optional {
@@ -422,12 +502,14 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 		}
 		if !isUnit {
 			l.owedAddress(v, artifact, n, literal)
+			c.note("needs."+n.Name, from+"."+n.Name)
 			continue
 		}
 		if v.PodLabels == nil {
 			v.PodLabels = map[string]string{}
 		}
 		v.PodLabels[target+"-client"] = yes
+		c.note("podLabels."+target+"-client", from+"."+n.Name)
 		if setting, ok := n.Fills["host"]; ok {
 			literal[setting] = target
 		}
@@ -444,8 +526,10 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 			l.fail("%s.needs: helm cannot write the known value %q into secret setting %q", at, value, name)
 		case known:
 			v.Env = append(v.Env, libEnv{Name: set.Env, Value: value})
+			c.note("env."+set.Env, key+".settings."+name+", filled by "+filled[name])
 		case set.Secret:
 			c.secrets = append(c.secrets, strings.ToLower(strings.ReplaceAll(set.Env, "_", ".")))
+			c.note("secret.required."+c.secrets[len(c.secrets)-1], key+".settings."+name)
 		default:
 			l.fail("%s: helm cannot take the operator's value for setting %q of artifact %q yet", at, name, artifact.Key)
 		}
@@ -454,6 +538,7 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 		genlog.Debug("helm: required secret", "unit", c.unit, "secret", secret, "listed", slices.Contains(c.secrets, secret))
 		if !slices.Contains(c.secrets, secret) {
 			c.secrets = append(c.secrets, secret)
+			c.note("secret.required."+secret, key+".secrets")
 		}
 	}
 	if len(c.secrets) > 0 {
