@@ -76,8 +76,10 @@ type DeployNeed struct {
 	Port int
 	// Bound is the protocol a renderer bound the need to, empty until bound.
 	Bound string
-	// TLS is the bound provider port's client material, nil when it issues none.
-	TLS *PortTLS
+	// At is the path the unit requires a provider's shared directory at, empty when it reads none.
+	At string
+	// Share is the bound provider's share providing Is, nil until bound or when it shares none.
+	Share *Share
 }
 
 // ProtocolValue is what the `protocol` fill writes for the bound protocol: its mapped spelling, else the word itself.
@@ -343,6 +345,7 @@ func parseNeed(name string, nm map[string]any) DeployNeed {
 	}
 	n.Optional, _ = nm["optional"].(bool)
 	n.Dedicated, _ = nm["dedicated"].(bool)
+	n.At = strVal(nm, "at")
 	fills, _ := nm["fills"].(map[string]any)
 	for part, v := range fills {
 		switch value := v.(type) {
@@ -355,7 +358,7 @@ func parseNeed(name string, nm map[string]any) DeployNeed {
 			genlog.Warn("ignored a fill that is neither a setting nor {setting, as}", "need", name, "part", part)
 		}
 	}
-	genlog.Debug("deploy need", "need", name, "is", n.Is, "speaks", n.Speaks, "optional", n.Optional, "dedicated", n.Dedicated, "fills", len(n.Fills))
+	genlog.Debug("deploy need", "need", name, "is", n.Is, "speaks", n.Speaks, "optional", n.Optional, "dedicated", n.Dedicated, "at", n.At, "fills", len(n.Fills))
 	return n
 }
 

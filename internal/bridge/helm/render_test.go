@@ -353,14 +353,23 @@ func TestRenderNeedOwesAnAddress(t *testing.T) {
 	assert.Contains(t, files[".helm/app/README.md"], "- `projectfile.needs.store.address`, the `host[:port]` of a `relational-database` speaking `postgresql` you run.\n")
 }
 
-func TestRenderNeedOwesItsClientCertificates(t *testing.T) {
-	settings := map[string]any{keyHost: map[string]any{keyEnv: "DOCKER_CERT_PATH"}}
-	need := map[string]any{"is": "container-engine", keySpeaks: "docker", keyFills: map[string]any{"tls": keyHost}}
+func TestRenderNeedOwesTheDirectoryItRequires(t *testing.T) {
+	settings := map[string]any{keyHost: map[string]any{keyEnv: "DOCKER_HOST"}}
+	need := map[string]any{"is": "container-engine", keySpeaks: "docker", keyFills: map[string]any{keyHost: keyHost}, "at": "/app/certs/docker"}
 	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{"engine": need}})}, settings))
-	assert.Contains(t, files[webValues], "      fills:\n        tls: DOCKER_CERT_PATH\n      tls:\n        secret: \"\"\n", "the Secret is owed at install")
-	assert.Contains(t, files[webCI], "    engine:\n      address: engine.example.test:1\n      tls:\n        secret: engine-tls\n")
-	assert.Contains(t, files[webSchema], `"address",`+"\n"+`                "tls"`, "the schema requires the Secret")
-	assert.Contains(t, files[".helm/app/README.md"], "- `projectfile.needs.engine.tls.secret`, the Secret holding the client certificates it issued for this unit.\n")
+	assert.Contains(t, files[webValues], "      address: \"\"\n      fills:\n        host: DOCKER_HOST\n      at: /app/certs/docker\n", "the path is the projectfile's, the volume is owed")
+	assert.Contains(t, files[webCI], "    engine:\n      address: engine.example.test:1\n      volume:\n        emptyDir: {}\n")
+	assert.Contains(t, files[webSchema], `"address",`+"\n"+`                "volume"`, "the schema requires the volume")
+	assert.Contains(t, files[".helm/app/README.md"], "- `projectfile.needs.engine.volume`, a volume source holding the `container-engine` speaking `docker` directory, mounted read-only at `/app/certs/docker`.\n")
+}
+
+func TestRenderNeedRequiringOnlyADirectoryOwesNoAddress(t *testing.T) {
+	need := map[string]any{"is": "i2p-netdb", "at": "/app/.i2p/netDb"}
+	files := renderFiles(t, doc(map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{"netdb": need}})}, nil))
+	assert.Contains(t, files[webValues], "    netdb:\n      is: i2p-netdb\n      at: /app/.i2p/netDb\n")
+	assert.NotContains(t, files[webValues], "address:", "a need reading only a directory owes no address")
+	assert.Contains(t, files[webCI], "    netdb:\n      volume:\n        emptyDir: {}\n")
+	assert.NotContains(t, files[".helm/app/README.md"], "needs.netdb.address")
 }
 
 func TestRenderNeedWithoutAddressPartsOwesNoAddress(t *testing.T) {

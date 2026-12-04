@@ -23,6 +23,12 @@ import (
 
 const (
 	keyProtocol = "protocol"
+	keyArtifact = "artifact"
+	keyProvides = "provides"
+	keyUnit     = "unit"
+	capEngine   = "container-engine"
+	capNetDB    = "i2p-netdb"
+	needNetDB   = "netdb"
 	unitDB      = "unit:db"
 	protoMySQL  = "mysql"
 )
@@ -576,45 +582,66 @@ func TestRenderProviderFromItsImagesEntry(t *testing.T) {
 	assert.Contains(t, after(t, body, "  web:\n"), "      - source: o9s.postgresql.password\n        target: app.db.password\n")
 }
 
-func engineDoc(t *testing.T, tls any) *projectfile.Document {
+func engineDoc(t *testing.T, share any) *projectfile.Document {
 	t.Helper()
-	need := map[string]any{"is": "container-engine", keySpeaks: protoDocker, keyFills: map[string]any{"tls": keyHost}}
+	need := map[string]any{"is": capEngine, keySpeaks: protoDocker, "at": "/app/certs/docker"}
 	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{"engine": need}})}
-	port := map[string]any{keyPort: 2376, keySpeaks: protoDocker, "provides": []any{"container-engine"}}
-	if tls != nil {
-		port["tls"] = tls
+	artifact := map[string]any{
+		keyPorts:    []any{map[string]any{keyPort: 2376, keySpeaks: protoDocker, keyProvides: []any{capEngine}}},
+		keySettings: map[string]any{"tls-clients": map[string]any{keyEnv: "D9T_DIND_TLS_CLIENTS"}},
 	}
-	entry := map[string]any{
-		keyCoords: "me.dbuho.d9t/dind", keyName: "dind",
-		"artifact": map[string]any{"ports": []any{port}, keySettings: map[string]any{"tls-clients": map[string]any{keyEnv: "D9T_DIND_TLS_CLIENTS"}}},
-		"unit":     map[string]any{"shape": shapeSolo},
+	if share != nil {
+		artifact["shares"] = map[string]any{"certs": share}
 	}
+	entry := map[string]any{keyCoords: "me.dbuho.d9t/dind", keyName: "dind", keyArtifact: artifact, keyUnit: map[string]any{keyShape: shapeSolo}}
 	return doc(units, map[string]any{
 		pfmodel.ImagesNS:          map[string]any{"D9T_DIND_IMAGE": entry},
 		pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{testConfig: map[string]any{keyProvider: map[string]any{protoDocker: "me.dbuho.d9t/dind"}}}},
 	})
 }
 
-func TestRenderTLSClientMountsWhatTheProviderIssues(t *testing.T) {
-	body := renderString(t, engineDoc(t, map[string]any{"at": "/app/certs/client/{client}", "clients": "tls-clients"}))
+func TestRenderShareWritesEachClientItsOwnDirectory(t *testing.T) {
+	body := renderString(t, engineDoc(t, map[string]any{"at": "/app/certs/client/{client}", keyProvides: []any{capEngine}, "clients": "tls-clients"}))
 	consumer, provider, _ := strings.Cut(after(t, body, "  web:\n"), "\n  dind:\n")
-	assert.Contains(t, provider, "D9T_DIND_TLS_CLIENTS: \"web\"", "the provider issues certificates for each consumer")
-	assert.Contains(t, provider, "dind-tls-web:/app/certs/client/web", "the provider writes them at its tls path")
-	assert.Contains(t, consumer, "dind-tls-web:/run/tls/engine:ro", "the consumer reads them read-only")
-	assert.Contains(t, consumer, "APP_DB_HOST: \"/run/tls/engine\"", "the tls fill receives the directory")
-	assert.Contains(t, after(t, body, "\nvolumes:\n"), "dind-tls-web:", "the certificate volume is declared")
+	assert.Contains(t, provider, "D9T_DIND_TLS_CLIENTS: \"web\"", "the provider writes a directory for each reader")
+	assert.Contains(t, provider, "dind-certs-web:/app/certs/client/web", "the provider writes it at its share path")
+	assert.Contains(t, consumer, "dind-certs-web:/app/certs/docker:ro", "the reader mounts it read-only where its need requires it")
+	assert.Contains(t, after(t, body, "\nvolumes:\n"), "dind-certs-web:", "the share volume is declared")
 }
 
-func TestRenderTLSClientRefusesAPortWithoutTLS(t *testing.T) {
+func TestRenderShareRefusesAProviderSharingNone(t *testing.T) {
 	_, err := render(engineDoc(t, nil), testConfig)
-	require.ErrorContains(t, err, `needs.engine.fills.tls: no port of unit "dind" issues client certificates`)
+	require.ErrorContains(t, err, "shares no container-engine directory for need web.engine")
 }
 
-func TestRenderTLSClientRefusesAnAddress(t *testing.T) {
-	need := map[string]any{"is": capDatabase, keyFills: map[string]any{"tls": keyHost}}
+func TestRenderShareMountsOneDirectoryEveryReaderReads(t *testing.T) {
+	need := map[string]any{"is": capNetDB, "at": "/app/.i2p/netDb"}
+	units := map[string]any{
+		unitWeb:  unit(map[string]any{keyNeeds: map[string]any{needNetDB: need}}),
+		"worker": unit(map[string]any{keyNeeds: map[string]any{needNetDB: need}}),
+	}
+	entry := map[string]any{
+		keyCoords: "me.dbuho.f5m/i2p", keyName: "i2p",
+		keyArtifact: map[string]any{
+			keyPorts: []any{map[string]any{keyPort: 7657, keySpeaks: "http"}},
+			"shares": map[string]any{needNetDB: map[string]any{"at": "/app/.i2p/netDb", keyProvides: []any{capNetDB}}},
+		},
+		keyUnit: map[string]any{keyShape: shapeSolo},
+	}
+	body := renderString(t, doc(units, map[string]any{
+		pfmodel.ImagesNS:          map[string]any{"F5M_I2P_IMAGE": entry},
+		pfmodel.BridgeExtensionNS: map[string]any{keyCompose: map[string]any{testConfig: map[string]any{keyProvider: map[string]any{capNetDB: "me.dbuho.f5m/i2p"}}}},
+	}))
+	assert.Equal(t, 1, strings.Count(body, "- i2p-netdb:/app/.i2p/netDb\n"), "the provider writes one directory")
+	assert.Equal(t, 2, strings.Count(body, "- i2p-netdb:/app/.i2p/netDb:ro\n"), "each reader mounts it read-only")
+	assert.Equal(t, 1, strings.Count(after(t, body, "\nvolumes:\n"), "  i2p-netdb:"), "one volume serves every reader")
+}
+
+func TestRenderShareRefusesAnAddress(t *testing.T) {
+	need := map[string]any{"is": capDatabase, "at": "/app/peers"}
 	units := map[string]any{unitWeb: unit(map[string]any{keyNeeds: map[string]any{needStore: need}})}
 	_, err := render(foreignDoc(t, units, map[string]any{keyProvider: map[string]any{capDatabase: "db.example.test:5433"}}), testConfig)
-	require.ErrorContains(t, err, "needs.store.fills.tls: compose hands client certificates only from a unit it runs")
+	require.ErrorContains(t, err, "needs.store.at: compose mounts a shared directory only from a unit it runs")
 }
 
 func TestRenderProviderBindsAnAddress(t *testing.T) {

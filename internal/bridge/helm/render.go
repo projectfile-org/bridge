@@ -614,10 +614,10 @@ func (l *lowering) settings(c *chart, at string, artifact pfmodel.Artifact, need
 	}
 }
 
-// owedAddress turns a need filling a plain host, port or protocol setting into a library need whose address the operator owes.
+// owedAddress turns a need filling a plain host, port or protocol setting, or requiring a directory, into a library need the operator meets.
 func (l *lowering) owedAddress(v *libValues, artifact pfmodel.Artifact, n pfmodel.DeployNeed, literal map[string]string) {
 	fills := map[string]string{}
-	for _, part := range []string{"host", "port", "protocol", keyTLS} {
+	for _, part := range []string{"host", "port", "protocol"} {
 		setting, ok := n.Fills[part]
 		set, declared := artifact.Settings[setting]
 		genlog.Debug("helm: need address part", "need", n.Name, "part", part, "setting", setting, "declared", declared, "secret", set.Secret)
@@ -627,12 +627,13 @@ func (l *lowering) owedAddress(v *libValues, artifact pfmodel.Artifact, n pfmode
 		fills[part] = set.Env
 		literal[setting] = addressed
 	}
-	if len(fills) == 0 {
+	genlog.Debug("helm: owed need", "need", n.Name, "fills", len(fills), "at", n.At)
+	if len(fills) == 0 && n.At == "" {
 		return
 	}
-	need := libNeed{Is: n.Is, Optional: n.Optional, Fills: fills}
-	if _, ok := fills[keyTLS]; ok {
-		need.TLS = &libTLS{}
+	need := libNeed{Is: n.Is, Optional: n.Optional, Fills: fills, At: n.At}
+	if need.owesAddress() {
+		need.Address = new(string)
 	}
 	if len(n.Speaks) > 0 {
 		need.Speaks = n.Speaks[0]

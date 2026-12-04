@@ -36,7 +36,7 @@ const (
 	keyType           = "type"
 	keyNeeds          = "needs"
 	keyAddress        = "address"
-	keyTLS            = "tls"
+	keyVolume         = "volume"
 	keySpeaks         = "speaks"
 	keyName           = "name"
 )
@@ -114,14 +114,14 @@ type libNeed struct {
 	Speaks    string            `yaml:"speaks,omitempty"`
 	Protocols map[string]string `yaml:"protocols,omitempty"`
 	Optional  bool              `yaml:"optional,omitempty"`
-	Address   string            `yaml:"address"`
+	Address   *string           `yaml:"address,omitempty"`
 	Fills     map[string]string `yaml:"fills,omitempty"`
-	TLS       *libTLS           `yaml:"tls,omitempty"`
+	At        string            `yaml:"at,omitempty"`
 }
 
-// libTLS names the Secret holding a need's client certificates, owed at install.
-type libTLS struct {
-	Secret string `yaml:"secret"`
+// owesAddress reports whether the operator owes the need an address: it fills one, or it requires no directory.
+func (n libNeed) owesAddress() bool {
+	return len(n.Fills) > 0 || n.At == ""
 }
 
 type libSecret struct {
@@ -382,9 +382,12 @@ func ciValues(c chart) map[string]any {
 		if n.Optional {
 			continue
 		}
-		need := map[string]any{keyAddress: name + ".example.test:1"}
-		if n.TLS != nil {
-			need[keyTLS] = map[string]any{keySecret: name + "-tls"}
+		need := map[string]any{}
+		if n.owesAddress() {
+			need[keyAddress] = name + ".example.test:1"
+		}
+		if n.At != "" {
+			need[keyVolume] = map[string]any{"emptyDir": map[string]any{}}
 		}
 		needs[name] = need
 	}
@@ -445,18 +448,24 @@ func schema(c chart) []byte {
 	var owedNeeds []string
 	for _, name := range deployunit.SortedKeys(c.values.Needs) {
 		n := c.values.Needs[name]
-		fields := map[string]any{keyAddress: nonEmpty()}
+		fields := map[string]any{}
+		if n.owesAddress() {
+			fields[keyAddress] = nonEmpty()
+		}
 		// An optional need defaults to an empty address, which leaves it unbound.
-		if n.Optional {
+		if n.Optional && n.owesAddress() {
 			fields[keyAddress] = map[string]any{keyType: "string"}
 		}
 		if len(n.Protocols) > 0 {
 			fields[keySpeaks] = map[string]any{"enum": deployunit.SortedKeys(n.Protocols)}
 		}
-		owe := []string{keyAddress}
-		if n.TLS != nil {
-			fields[keyTLS] = object([]string{keySecret}, map[string]any{keySecret: nonEmpty()})
-			owe = append(owe, keyTLS)
+		var owe []string
+		if n.owesAddress() {
+			owe = append(owe, keyAddress)
+		}
+		if n.At != "" {
+			fields[keyVolume] = map[string]any{keyType: "object", "minProperties": 1}
+			owe = append(owe, keyVolume)
 		}
 		if n.Optional {
 			needs[name] = object(nil, fields)
@@ -509,16 +518,18 @@ func readme(pf *projectfile.Document, c chart) []byte {
 		fmt.Fprintf(&b, "- `projectfile.secret.data.%s`, or one Secret for every key named in `projectfile.secret.existing`.\n", key)
 	}
 	for _, name := range deployunit.SortedKeys(c.values.Needs) {
-		owed++
 		n := c.values.Needs[name]
 		what := "`" + n.Is + "`"
 		if n.Speaks != "" {
 			what += " speaking `" + n.Speaks + "`"
 		}
-		fmt.Fprintf(&b, "- `projectfile.needs.%s.address`, the `host[:port]` of a %s you run%s.\n", name, what, needNote(n))
-		if n.TLS != nil {
+		if n.owesAddress() {
 			owed++
-			fmt.Fprintf(&b, "- `projectfile.needs.%s.tls.secret`, the Secret holding the client certificates it issued for this unit.\n", name)
+			fmt.Fprintf(&b, "- `projectfile.needs.%s.address`, the `host[:port]` of a %s you run%s.\n", name, what, needNote(n))
+		}
+		if n.At != "" {
+			owed++
+			fmt.Fprintf(&b, "- `projectfile.needs.%s.volume`, a volume source holding the %s directory, mounted read-only at `%s`.\n", name, what, n.At)
 		}
 	}
 	for _, name := range deployunit.SortedKeys(c.values.Routes) {

@@ -5,8 +5,10 @@
 package pfmodel
 
 import (
+	"slices"
 	"sort"
 
+	"kiota.ch/projectfile/core/v2/pkg/genlog"
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
 )
 
@@ -71,6 +73,8 @@ type Artifact struct {
 	Settings map[string]ArtifactSetting
 	// Secrets are the dotted secret names the artifact refuses to start without.
 	Secrets []string
+	// Shares are the directories the artifact writes for other units to read, sorted by name.
+	Shares []Share
 	// Architecture and OperatingSystem override the project-level platform lists for this artifact alone.
 	Architecture    []string
 	OperatingSystem []string
@@ -87,13 +91,22 @@ type ArtifactPort struct {
 	Speaks string
 	// Provides lists the capabilities a need matches against this port, with Speaks.
 	Provides []string
-	// TLS is the client material this port issues per client, nil when it issues none.
-	TLS *PortTLS
 }
 
-// PortTLS is where a provider writes one client's certificates (`{client}` in At) and the setting listing its clients.
-type PortTLS struct {
-	At, Clients string
+// Share is a directory an artifact writes for others: one per client (`{client}` in At) when Clients names the setting listing them.
+type Share struct {
+	Name, At, Clients string
+	Provides          []string
+}
+
+// Share is the first of the artifact's shares that provides the capability, nil when none does.
+func (a Artifact) Share(capability string) *Share {
+	for i, s := range a.Shares {
+		if slices.Contains(s.Provides, capability) {
+			return &a.Shares[i]
+		}
+	}
+	return nil
 }
 
 // ArtifactSetting is one configuration input: the environment name it is read from, and whether it is a secret.
@@ -152,6 +165,7 @@ func parseArtifact(name string, em map[string]any) Artifact {
 		Ports:           parseArtifactPorts(em),
 		Settings:        parseArtifactSettings(em),
 		Secrets:         strListVal(em, "secrets"),
+		Shares:          parseShares(em),
 		Architecture:    strListVal(em, "architecture"),
 		OperatingSystem: strListVal(em, "operating-system"),
 	}
@@ -198,23 +212,25 @@ func parseArtifactPorts(em map[string]any) []ArtifactPort {
 			Protocol: strVal(pm, "protocol"),
 			Speaks:   strVal(pm, "speaks"),
 			Provides: strListVal(pm, "provides"),
-			TLS:      parsePortTLS(pm),
 		})
 	}
 	return out
 }
 
-// parsePortTLS reads a port's `tls` block; nil when absent or incomplete.
-func parsePortTLS(pm map[string]any) *PortTLS {
-	tm, ok := pm["tls"].(map[string]any)
-	if !ok {
-		return nil
+// parseShares reads an artifact's `shares` map in name order, skipping an entry with no path.
+func parseShares(em map[string]any) []Share {
+	m, _ := em["shares"].(map[string]any)
+	var out []Share
+	for _, name := range sortedMapKeys(m) {
+		sm, _ := m[name].(map[string]any)
+		s := Share{Name: name, At: strVal(sm, "at"), Clients: strVal(sm, "clients"), Provides: strListVal(sm, "provides")}
+		genlog.Debug("artifact share", "share", name, "at", s.At, "clients", s.Clients, "provides", s.Provides)
+		if s.At == "" {
+			continue
+		}
+		out = append(out, s)
 	}
-	t := PortTLS{At: strVal(tm, "at"), Clients: strVal(tm, "clients")}
-	if t.At == "" || t.Clients == "" {
-		return nil
-	}
-	return &t
+	return out
 }
 
 // parseArtifactSettings reads an artifact's `settings` map; nil when absent.
