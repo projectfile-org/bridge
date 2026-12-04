@@ -19,7 +19,7 @@ import (
 
 const (
 	libraryName       = "projectfile"
-	libraryVersion    = "0.7.1"
+	libraryVersion    = "0.8.0"
 	libraryRepository = "oci://kiota.ch/projectfile/charts"
 	kubeVersion       = ">=1.30.0-0"
 	ciPlaceholder     = "ci-placeholder"
