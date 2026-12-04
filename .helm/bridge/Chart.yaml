@@ -27,7 +27,7 @@ keywords:
   - cli
 dependencies:
   - name: projectfile
-    version: 0.7.0
+    version: 0.7.1
     repository: oci://kiota.ch/projectfile/charts
 annotations:
   artifacthub.io/images: |
