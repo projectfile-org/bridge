@@ -40,32 +40,38 @@ const (
 )
 
 const (
-	keyShape    = "shape"
-	keyRuns     = "runs"
-	keyOffers   = "offers"
-	keyPort     = "port"
-	keyHost     = "host"
-	artApp      = "app"
-	unitWeb     = "web"
-	portHTTP    = "http"
-	offerSite   = "site"
-	domainExpr  = "${domain}"
-	webValues   = ".helm/app/values.yaml"
-	webSchema   = ".helm/app/values.schema.json"
-	webCI       = ".helm/app/ci/test-values.yaml"
-	webChart    = ".helm/app/Chart.yaml"
-	keyTag      = "tag"
-	keySize     = "size"
-	keyCommand  = "command"
-	chartGone   = "gone"
-	keyChanged  = "changed"
-	keyList     = "list"
-	keyNested   = "nested"
-	keyEnv      = "env"
-	keyFills    = "fills"
-	keyPassword = "password"
-	needStore   = "store"
-	keyKeeps    = "keeps"
+	keyShape       = "shape"
+	keyRuns        = "runs"
+	keyOffers      = "offers"
+	keyPort        = "port"
+	keyHost        = "host"
+	artApp         = "app"
+	unitWeb        = "web"
+	portHTTP       = "http"
+	offerSite      = "site"
+	domainExpr     = "${domain}"
+	webValues      = ".helm/app/values.yaml"
+	webSchema      = ".helm/app/values.schema.json"
+	webCI          = ".helm/app/ci/test-values.yaml"
+	webChart       = ".helm/app/Chart.yaml"
+	keyTag         = "tag"
+	keySize        = "size"
+	keyCommand     = "command"
+	chartGone      = "gone"
+	keyChanged     = "changed"
+	keyList        = "list"
+	keyNested      = "nested"
+	keyEnv         = "env"
+	keyFills       = "fills"
+	keyPassword    = "password"
+	needStore      = "store"
+	keyKeeps       = "keeps"
+	keyPath        = "path"
+	keyKind        = "kind"
+	sizeLarge      = "large"
+	keyCoordinates = "coordinates"
+	keepStatic     = "static"
+	kindService    = "service"
 )
 
 // doc builds a document at version 1.2.3 with one `app` artifact (an http port, a udp port, a secret password setting) and the given units.
@@ -75,9 +81,9 @@ func doc(units map[string]any, settings map[string]any) *projectfile.Document {
 	}
 	exts := map[string]any{
 		pfmodel.SinksExtensionNS: map[string]any{"r": map[string]any{"ref": "registry.test:5000/${path}:${tag}", "role": "primary"}},
-		pfmodel.ImageExtensionNS: map[string]any{"path": "o/app", keyTag: "latest"},
+		pfmodel.ImageExtensionNS: map[string]any{keyPath: "o/app", keyTag: "latest"},
 		pfmodel.ArtifactsExtensionNS: map[string]any{artApp: map[string]any{
-			"kind": "service", "summary": "App server",
+			keyKind: kindService, "summary": "App server",
 			"ports": []any{
 				map[string]any{keyPort: 8080, keyName: portHTTP, keyProtocol: "tcp", keySpeaks: portHTTP},
 				map[string]any{keyPort: 51820, keyName: "wg", keyProtocol: "udp"},
@@ -214,7 +220,7 @@ func TestReleaseTagVariant(t *testing.T) {
 	pf := doc(map[string]any{unitWeb: unit(nil)}, nil)
 	assert.Equal(t, "1.2.3", releaseTag(pf), "no variant is the bare version")
 	pf.Extensions[pfmodel.ImageExtensionNS] = map[string]any{
-		"path": "o/app", keyTag: "${series}", "series": "pg{SERIES}",
+		keyPath: "o/app", keyTag: "${series}", "series": "pg{SERIES}",
 		"variant": map[string]any{"parts": []any{"series"}, "join": "-", keyTag: "${head}-${variant}"},
 	}
 	pf.Extensions["org.projectfile.ci"] = map[string]any{"matrix": map[string]any{"axes": map[string]any{"SERIES": []any{"19", "18"}}}}
@@ -499,7 +505,7 @@ func withConfig(pf *projectfile.Document, name string, overlay any) *projectfile
 }
 
 func TestRenderConfigurationValues(t *testing.T) {
-	pf := withConfig(doc(map[string]any{unitWeb: unit(nil)}, nil), "ci", map[string]any{unitWeb: map[string]any{keySize: "large"}})
+	pf := withConfig(doc(map[string]any{unitWeb: unit(nil)}, nil), "ci", map[string]any{unitWeb: map[string]any{keySize: sizeLarge}})
 	files := renderFiles(t, pf)
 	body := files[".helm/app/values/ci.yaml"]
 	require.NotEmpty(t, body, "a configuration renders its own values file")
@@ -508,7 +514,7 @@ func TestRenderConfigurationValues(t *testing.T) {
 	assert.Contains(t, body, "  size: large\n")
 	assert.NotContains(t, body, "ci-placeholder", "placeholders stay in ci/test-values.yaml")
 	assert.NotContains(t, body, "component:", "only what the overlay changes is written")
-	assert.NotContains(t, files[webValues], "large", "values.yaml stays default")
+	assert.NotContains(t, files[webValues], sizeLarge, "values.yaml stays default")
 }
 
 func TestRenderConfigurationWithoutChangeWritesAnEmptyPatch(t *testing.T) {
@@ -565,7 +571,7 @@ org.projectfile.health:
 
 func TestRenderForeignUnitFromAnImagesEntryIsRefused(t *testing.T) {
 	pf := doc(map[string]any{unitWeb: unit(nil), "cache": map[string]any{keyRuns: "me.dbuho.o9s/valkey"}}, nil)
-	pf.Extensions[pfmodel.ImagesNS] = map[string]any{"O9S_VALKEY_IMAGE": map[string]any{"coordinates": "me.dbuho.o9s/valkey", "name": "valkey", "artifact": map[string]any{"kind": "service"}}}
+	pf.Extensions[pfmodel.ImagesNS] = map[string]any{"O9S_VALKEY_IMAGE": map[string]any{keyCoordinates: "me.dbuho.o9s/valkey", "name": "valkey", "artifact": map[string]any{keyKind: kindService}}}
 	renderErr(t, pf, `helm runs "me.dbuho.o9s/valkey" only from its owner document`)
 }
 
@@ -574,7 +580,7 @@ func TestRenderForeignUnitChart(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(routerOwner)) }))
 	t.Cleanup(srv.Close)
 	pf := doc(map[string]any{unitWeb: unit(nil), "router": map[string]any{keyRuns: "me.dbuho.f5m/i2p", "shape": "singleton"}}, nil)
-	pf.Extensions[pfmodel.ImagesNS] = map[string]any{"F5M_I2P_IMAGE": map[string]any{"coordinates": "me.dbuho.f5m/i2p", "projectfile": srv.URL + "/i2p.yaml"}}
+	pf.Extensions[pfmodel.ImagesNS] = map[string]any{"F5M_I2P_IMAGE": map[string]any{keyCoordinates: "me.dbuho.f5m/i2p", "projectfile": srv.URL + "/i2p.yaml"}}
 	files := renderFiles(t, pf)
 	var values, readme string
 	for path, body := range files {
@@ -654,7 +660,7 @@ func commentedFiles(t *testing.T, pf *projectfile.Document) map[string]string {
 func TestRenderProvenanceNamesEachSource(t *testing.T) {
 	keeps := map[string]any{"data": map[string]any{"at": "/app/data", "worth": "rebuildable"}}
 	pf := doc(map[string]any{unitWeb: unit(map[string]any{keyKeeps: keeps})}, nil)
-	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)["ci"] = map[string]any{unitWeb: map[string]any{keySize: "large"}}
+	pf.Extensions[pfmodel.DeployExtensionNS].(map[string]any)["ci"] = map[string]any{unitWeb: map[string]any{keySize: sizeLarge}}
 	files := commentedFiles(t, pf)
 	for _, want := range []string{
 		sourced("    ", "repository: registry.test:5000/o/app", "primary ref of "+pfmodel.SinksExtensionNS),
@@ -715,10 +721,59 @@ func TestRenderUnconfinedIPForwardAndCommand(t *testing.T) {
 	assert.NotContains(t, values, "privileged", "unconfined keeps the dropped capabilities")
 }
 
-func TestRenderRefusesSharedKeep(t *testing.T) {
-	units := map[string]any{
-		"db":    unit(map[string]any{keyKeeps: map[string]any{"static": map[string]any{"at": "/app/static", keyWorth: worthRedo}}}),
-		unitWeb: unit(map[string]any{keyKeeps: map[string]any{"static": map[string]any{"at": "/app/public", "from": "db.static"}}}),
+// sharedKeep is a db unit owning the static keep and a web unit mounting it read-only.
+func sharedKeep(webShape string) map[string]any {
+	return map[string]any{
+		"db":    unit(map[string]any{keyKeeps: map[string]any{keepStatic: map[string]any{"at": "/app/static", keyWorth: "irreplaceable"}}}),
+		unitWeb: unit(map[string]any{keyShape: webShape, keyKeeps: map[string]any{keepStatic: map[string]any{"at": "/app/public", "from": "db.static", "read-only": true}}}),
 	}
-	renderErr(t, doc(units, nil), "org.projectfile.deploy.default.web.keeps.static.from: helm cannot share one store between two units")
+}
+
+func TestRenderSharedKeepRunsASidecar(t *testing.T) {
+	files := renderFiles(t, doc(sharedKeep("singleton"), map[string]any{}))
+	values := files[".helm/app/values.yaml"]
+	require.NotEmpty(t, values, "the host unit is the project's only chart")
+	assert.NotContains(t, files, ".helm/app-db/values.yaml", "the owner gets no chart of its own")
+	assert.Contains(t, values, "  persistence:\n    static:\n      path: /app/public\n      worth: irreplaceable\n      readOnly: true\n", "the host mounts the owner's store read-only")
+	assert.Contains(t, values, "  sidecars:\n    db:\n      image:\n        repository: registry.test:5000/o/app\n", "the owner runs beside it")
+	assert.Contains(t, values, "      mounts:\n        - persistence: static\n          path: /app/static\n", "the sidecar writes the store at its own path")
+}
+
+func TestRenderSharedKeepSurvivesAConfiguration(t *testing.T) {
+	pf := withConfig(doc(sharedKeep("singleton"), map[string]any{}), "dev", map[string]any{unitWeb: map[string]any{keySize: sizeLarge}})
+	body := renderFiles(t, pf)[".helm/app/values/dev.yaml"]
+	require.NotEmpty(t, body)
+	assert.NotContains(t, body, "persistence", "the overlay leaves the shared store alone")
+	assert.NotContains(t, body, "sidecars", "and the sidecar")
+}
+
+func TestRenderSharedKeepNeedsASingleton(t *testing.T) {
+	renderErr(t, doc(sharedKeep("scalable"), map[string]any{}), "org.projectfile.deploy.default.db: helm runs it as a sidecar of web, which needs shape singleton, not scalable")
+}
+
+func TestRenderSidecarRefusesSecrets(t *testing.T) {
+	renderErr(t, doc(sharedKeep("singleton"), nil), "org.projectfile.deploy.default.db: helm cannot hand a sidecar its secrets yet")
+}
+
+func TestRenderSidecarOfOneUnitOnly(t *testing.T) {
+	units := sharedKeep("singleton")
+	units["api"] = unit(map[string]any{keyKeeps: map[string]any{keepStatic: map[string]any{"at": "/srv", "from": "db.static"}}})
+	renderErr(t, doc(units, map[string]any{}), "helm runs db as a sidecar of one unit, and")
+}
+
+func TestRenderSidecarFromItsImagesEntry(t *testing.T) {
+	units := sharedKeep("singleton")
+	units["db"].(map[string]any)[keyRuns] = "test.o/router"
+	pf := doc(units, map[string]any{})
+	pf.Extensions[pfmodel.ImagesNS] = map[string]any{"O_ROUTER_IMAGE": map[string]any{
+		keyCoordinates: "test.o/router", keyPath: "o/router", keyTag: "$${O_ROUTER_TAG}",
+		"artifact": map[string]any{keyKind: kindService},
+	}}
+	files := renderFiles(t, pf)
+	assert.Contains(t, files[".helm/app/values.yaml"], "    db:\n      image:\n        repository: \"\"\n        tag: latest\n", "a deferred tag lowers to latest, the repository is owed")
+	assert.Contains(t, files[".helm/app/ci/test-values.yaml"], "  sidecars:\n    db:\n      image:\n        digest: sha256:0000000000000000000000000000000000000000000000000000000000000000\n        repository: registry.test:5000/ci-placeholder/db\n", "a pinned placeholder on the chart's own registry")
+	assert.Contains(t, files[".helm/app/README.md"], "- `projectfile.sidecars.db.image.repository`, the image of `test.o/router` it runs beside the workload; `image.tag` defaults to `latest`.\n")
+	var s map[string]any
+	require.NoError(t, json.Unmarshal([]byte(files[".helm/app/values.schema.json"]), &s))
+	assert.Contains(t, s["properties"].(map[string]any)["projectfile"].(map[string]any)["required"], "sidecars", "the operator owes it at install")
 }

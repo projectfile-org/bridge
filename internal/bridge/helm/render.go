@@ -88,6 +88,8 @@ type chart struct {
 	hostless []string
 	// why maps a values path under the library key to the source its value came from.
 	why map[string]string
+	// owedImages maps each sidecar whose image the operator names to the coordinates it runs.
+	owedImages map[string]string
 }
 
 // note records where the value at a values path came from.
@@ -107,7 +109,9 @@ type lowering struct {
 	artifacts map[string]pfmodel.Artifact
 	// provenance ends each generated values line with its source.
 	provenance bool
-	errs       []error
+	// sidecar lets a foreign unit run from its consumer's images entry, as fold does.
+	sidecar bool
+	errs    []error
 }
 
 // render returns every file of every unit chart, nil when the project declares no deploy unit.
@@ -134,12 +138,10 @@ func render(pf *projectfile.Document) (map[string][]byte, error) {
 	for _, a := range artifacts {
 		l.artifacts[a.Key] = a
 	}
-	charts := make([]chart, 0, len(units))
-	for _, u := range units {
-		c := l.unit(u)
-		c.name = chartName(pf.Identity.Name, u.Name, len(units))
-		genlog.Debug("helm: chart name", "unit", u.Name, "chart", c.name, "units", len(units))
-		charts = append(charts, c)
+	charts := l.lowerUnits(units)
+	for i := range charts {
+		charts[i].name = chartName(pf.Identity.Name, charts[i].unit, len(charts))
+		genlog.Debug("helm: chart name", "unit", charts[i].unit, "chart", charts[i].name, "charts", len(charts))
 	}
 	overlays, err := l.configurations(charts)
 	if err != nil {
@@ -190,18 +192,17 @@ func (l *lowering) configurations(charts []chart) (map[string]map[string]overlay
 		}
 		cl := *l
 		cl.config, cl.errs = config, nil
-		for _, u := range units {
-			from, ok := base[u.Name]
-			genlog.Debug("helm: configuration unit", "configuration", config, "unit", u.Name, "in-default", ok)
+		for _, c := range cl.lowerUnits(units) {
+			from, ok := base[c.unit]
+			genlog.Debug("helm: configuration unit", "configuration", config, "unit", c.unit, "in-default", ok)
 			if !ok {
-				l.fail("%s.%s.%s: helm renders a chart per default unit, and default has no %q", deployNS, config, u.Name, u.Name)
+				l.fail("%s.%s.%s: helm renders a chart per default unit, and default has no %q", deployNS, config, c.unit, c.unit)
 				continue
 			}
-			c := cl.unit(u)
-			if out[u.Name] == nil {
-				out[u.Name] = map[string]overlay{}
+			if out[c.unit] == nil {
+				out[c.unit] = map[string]overlay{}
 			}
-			out[u.Name][config] = overlay{diffMaps(toMap(from.values), toMap(c.values)), c.why}
+			out[c.unit][config] = overlay{diffMaps(toMap(from.values), toMap(c.values)), c.why}
 		}
 		l.errs = append(l.errs, cl.errs...)
 	}
@@ -290,7 +291,7 @@ func (l *lowering) unit(u pfmodel.DeployUnit) chart {
 		c.note("image.repository", "primary ref of "+u.Runs+" ← "+deployunit.Origin(l.pf, l.config, u, "runs"))
 		c.note("image.tag", "identity.version of "+u.Runs)
 	}
-	if v.Image.Repository == "" {
+	if v.Image.Repository == "" && !l.sidecar {
 		l.fail("%s.runs: helm needs an image, and the sinks of %q compose no primary ref", at, u.Runs)
 	}
 	c.note("size", deployunit.Origin(l.pf, l.config, u, "size"))
@@ -349,6 +350,14 @@ func (l *lowering) owner(runs string) (*projectfile.Document, pfmodel.Artifact, 
 	if err != nil {
 		return nil, f.Artifact, libImage{}, err
 	}
+	if f.Owner == nil && l.sidecar {
+		image := libImage{Tag: f.Tag}
+		if f.Tag == "" || strings.Contains(f.Tag, "$") {
+			image.Tag = "latest"
+		}
+		genlog.Debug("helm: sidecar image from the images entry", "runs", runs, "image", f.Image, "repository", image.Repository, "tag", image.Tag)
+		return nil, f.Artifact, image, nil
+	}
 	if f.Owner == nil {
 		return nil, f.Artifact, libImage{}, fmt.Errorf("helm runs %q only from its owner document; bind a backing service by address instead", runs)
 	}
@@ -359,6 +368,10 @@ func (l *lowering) owner(runs string) (*projectfile.Document, pfmodel.Artifact, 
 
 // health lowers the readiness and liveness checks to probes, answers to the helm test, and stop-timeout to the grace period.
 func (l *lowering) health(c *chart, doc *projectfile.Document, artifact, runs string) {
+	if doc == nil {
+		genlog.Debug("helm: no health without an owner document", "runs", runs, "artifact", artifact)
+		return
+	}
 	v, owner := &c.values, ""
 	if pfmodel.IsCoordinates(runs) {
 		owner = runs + " "
@@ -428,7 +441,7 @@ func (l *lowering) keeps(c *chart, at string, keeps []pfmodel.DeployKeep, from s
 	for _, k := range keeps {
 		genlog.Debug("helm: keep", "unit", v.Component, "keep", k.Name, "at", k.At, "worth", k.Worth, "backup", len(k.Backup), "from", k.From)
 		if k.From != "" {
-			l.fail("%s.keeps.%s.from: helm cannot share one store between two units", at, k.Name)
+			genlog.Debug("helm: keep shared from a sidecar", "unit", v.Component, "keep", k.Name, "from", k.From)
 			continue
 		}
 		if k.Worth == "" {

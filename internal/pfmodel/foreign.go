@@ -26,6 +26,8 @@ type Foreign struct {
 	Owner       *projectfile.Document
 	Artifact    Artifact
 	Unit        map[string]any
+	// Tag is the images entry’s own, expanded, keeping any `${VAR}` it defers to run time.
+	Tag string
 }
 
 var (
@@ -55,8 +57,9 @@ func ResolveForeign(doc *projectfile.Document, coords string) (Foreign, error) {
 		if em, ok := entry["artifact"].(map[string]any); ok {
 			unit, _ := entry["unit"].(map[string]any)
 			key := strVal(entry, "name")
-			genlog.Debug("foreign unit from its images entry", "coordinates", coords, "image", name, "artifact", key, "unit", len(unit))
-			return Foreign{Coordinates: coords, Image: name, Artifact: parseArtifact(key, em), Unit: unit}, nil
+			tag, _ := interp.ExpandIn(doc, "${"+scope+".tag}", scope)
+			genlog.Debug("foreign unit from its images entry", "coordinates", coords, "image", name, "artifact", key, "unit", len(unit), "tag", tag)
+			return Foreign{Coordinates: coords, Image: name, Artifact: parseArtifact(key, em), Unit: unit, Tag: tag}, nil
 		}
 		url, ok := interp.ExpandIn(doc, "${"+scope+".projectfile}", scope)
 		genlog.Debug("foreign unit image", "coordinates", coords, "image", name, "projectfile", url, "resolved", ok)

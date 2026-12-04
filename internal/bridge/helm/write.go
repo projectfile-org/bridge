@@ -28,6 +28,9 @@ const (
 	keySecret         = "secret"
 	keyData           = "data"
 	keyRoutes         = "routes"
+	keySidecars       = "sidecars"
+	keyImage          = "image"
+	keyRepository     = "repository"
 	keyParentRefs     = "parentRefs"
 	keyHostnames      = "hostnames"
 	keyType           = "type"
@@ -49,6 +52,7 @@ type libValues struct {
 	Secret        *libSecret            `yaml:"secret,omitempty"`
 	Scratch       []libScratch          `yaml:"scratch"`
 	Persistence   map[string]libPersist `yaml:"persistence,omitempty"`
+	Sidecars      map[string]libSidecar `yaml:"sidecars,omitempty"`
 	Probes        *libProbes            `yaml:"probes,omitempty"`
 	Test          *libTest              `yaml:"test,omitempty"`
 	GracePeriod   int                   `yaml:"terminationGracePeriodSeconds,omitempty"`
@@ -131,8 +135,25 @@ type libScratch struct {
 }
 
 type libPersist struct {
-	Path  string `yaml:"path"`
-	Worth string `yaml:"worth"`
+	Path     string `yaml:"path"`
+	Worth    string `yaml:"worth"`
+	ReadOnly bool   `yaml:"readOnly,omitempty"`
+}
+
+// libSidecar is a unit run beside the workload in its Pod, mounting the persistence entries it shares.
+type libSidecar struct {
+	Image   libImage          `yaml:"image"`
+	Command []string          `yaml:"command,omitempty"`
+	Env     []libEnv          `yaml:"env,omitempty"`
+	Size    string            `yaml:"size"`
+	Probes  *libProbes        `yaml:"probes,omitempty"`
+	Scratch []libScratch      `yaml:"scratch"`
+	Mounts  []libSidecarMount `yaml:"mounts"`
+}
+
+type libSidecarMount struct {
+	Persistence string `yaml:"persistence"`
+	Path        string `yaml:"path"`
 }
 
 type libProbes struct {
@@ -386,6 +407,14 @@ func ciValues(c chart) map[string]any {
 	if len(routes) > 0 {
 		v[keyRoutes] = routes
 	}
+	sidecars := map[string]any{}
+	for name := range c.owedImages {
+		host, _, _ := strings.Cut(c.values.Image.Repository, "/")
+		sidecars[name] = map[string]any{keyImage: map[string]any{keyRepository: host + "/" + ciPlaceholder + "/" + name, "digest": "sha256:" + strings.Repeat("0", 64)}}
+	}
+	if len(sidecars) > 0 {
+		v[keySidecars] = sidecars
+	}
 	return map[string]any{libraryName: v}
 }
 
@@ -453,6 +482,14 @@ func schema(c chart) []byte {
 		props[keyRoutes] = object(deployunit.SortedKeys(routes), routes)
 		required = append(required, keyRoutes)
 	}
+	if len(c.owedImages) > 0 {
+		sidecars := map[string]any{}
+		for name := range c.owedImages {
+			sidecars[name] = object([]string{keyImage}, map[string]any{keyImage: object([]string{keyRepository}, map[string]any{keyRepository: nonEmpty()})})
+		}
+		props[keySidecars] = object(deployunit.SortedKeys(c.owedImages), sidecars)
+		required = append(required, keySidecars)
+	}
 	doc := object([]string{libraryName}, map[string]any{libraryName: object(required, props)})
 	doc["$comment"], doc["$schema"] = core.MarkerInner, jsonSchemaDialect
 	body, _ := json.MarshalIndent(doc, "", "  ")
@@ -489,6 +526,10 @@ func readme(pf *projectfile.Document, c chart) []byte {
 			owed++
 			fmt.Fprintf(&b, "- `projectfile.routes.%s.%s`, %s.\n", name, key, map[string]string{keyParentRefs: "the Gateway that serves it", keyHostnames: "the names it answers to"}[key])
 		}
+	}
+	for _, name := range deployunit.SortedKeys(c.owedImages) {
+		owed++
+		fmt.Fprintf(&b, "- `projectfile.sidecars.%s.image.repository`, the image of `%s` it runs beside the workload; `image.tag` defaults to `%s`.\n", name, c.owedImages[name], c.values.Sidecars[name].Image.Tag)
 	}
 	if owed == 0 {
 		b.WriteString("None.\n\n")
