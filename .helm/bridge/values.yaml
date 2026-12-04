@@ -13,7 +13,7 @@ projectfile:
     # primary ref of org.projectfile.sinks
     repository: docker.io/damianbuho/projectfile-bridge
     # identity.version
-    tag: 4.15.0
+    tag: 4.16.0
     digest: ""
   # implicit unit
   shape: singleton
