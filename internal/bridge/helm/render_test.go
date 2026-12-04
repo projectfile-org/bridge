@@ -624,7 +624,7 @@ func TestRenderNeedProtocolIsTheOperatorsChoice(t *testing.T) {
 	assert.Contains(t, values, "        protocol: APP_DB_TYPE\n", "the library writes the chosen one")
 	assert.NotContains(t, values, "value: postgres\n", "no literal pins the protocol")
 	assert.Contains(t, files[webSchema], "\"enum\": [\n                    \"mysql\",\n                    \"postgresql\"\n")
-	assert.Contains(t, files[".helm/app/README.md"], "set `speaks` to one of mysql, postgresql")
+	assert.Contains(t, files[".helm/app/README.md"], "set `speaks` to one of `mysql`, `postgresql`")
 }
 
 func TestRenderUnitEnv(t *testing.T) {

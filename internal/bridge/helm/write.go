@@ -506,7 +506,7 @@ func needNote(n libNeed) string {
 		note += "; optional, unset the workload uses its own store"
 	}
 	if len(n.Protocols) > 1 {
-		note += fmt.Sprintf("; set `speaks` to one of %s", strings.Join(deployunit.SortedKeys(n.Protocols), ", "))
+		note += fmt.Sprintf("; set `speaks` to one of `%s`", strings.Join(deployunit.SortedKeys(n.Protocols), "`, `"))
 	}
 	return note
 }
