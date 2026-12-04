@@ -10,8 +10,8 @@ apiVersion: v2
 name: bridge
 description: pf-bridge projects the projectfile onto files, forges, and the repository
 type: application
-version: 4.14.1
-appVersion: 4.14.1
+version: 4.14.2
+appVersion: 4.14.2
 kubeVersion: '>=1.30.0-0'
 sources:
   - https://kiota.ch/projectfile/bridge
@@ -32,5 +32,5 @@ dependencies:
 annotations:
   artifacthub.io/images: |
     - name: bridge
-      image: docker.io/damianbuho/projectfile-bridge:4.14.1
+      image: docker.io/damianbuho/projectfile-bridge:4.14.2
   artifacthub.io/license: MIT
