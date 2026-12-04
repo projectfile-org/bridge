@@ -31,6 +31,7 @@ import (
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
 	"projectfile.org/projectfile/bridge/v4/internal/advisory"
 	"projectfile.org/projectfile/bridge/v4/internal/bridge/core"
+	"projectfile.org/projectfile/bridge/v4/internal/bridge/helm"
 	"projectfile.org/projectfile/bridge/v4/internal/pfmodel"
 )
 
@@ -77,6 +78,7 @@ func (b Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output
 	if ext != nil {
 		suppress = b.reported(ext.Suppress)
 	}
+	suppress = append(suppress, b.reported(helm.TrustSuppressions(pf))...)
 	// Source emptied (or namespace gone): every managed copy is stale and retires — deleted, except audit-ci.jsonc whose wrapper exits 1 on a missing --config file, rewritten to an empty allowlist instead.
 	if len(suppress) == 0 {
 		var body []byte

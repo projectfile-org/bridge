@@ -250,3 +250,23 @@ func TestRenderScalarNamespaceFails(t *testing.T) {
 	require.Error(t, err, "a scalar namespace is a malformed extension, not an opt-out")
 	assert.Contains(t, err.Error(), "is not a map")
 }
+
+// Every configuration's trust words suppress the trivy checks they trip, with no suppress list declared.
+func TestTrustWordsReachTrivyOnly(t *testing.T) {
+	unit := func(words ...any) map[string]any {
+		return map[string]any{"runs": "x", "shape": "singleton", "trust": map[string]any{"is": "exposed", "requires": words}}
+	}
+	doc := &projectfile.Document{Identity: projectfile.Identity{Name: "p"}, Extensions: map[string]any{pfmodel.DeployExtensionNS: map[string]any{
+		pfmodel.DeployDefault: map[string]any{"web": unit("host-pid")},
+		"ci":                  map[string]any{"web": unit("host-pid", "unconfined")},
+	}}}
+	out, err := Bridge{scanner: scannerTrivy, filename: testTrivyIgnore}.Render(doc, core.Options{})
+	require.NoError(t, err)
+	body := string(out.Files[testTrivyIgnore])
+	assert.Contains(t, body, "\nKSV-0010\n", "default's host-pid")
+	assert.Contains(t, body, "\nKSV-0027\n", "the ci overlay's unconfined")
+	assert.Equal(t, 1, strings.Count(body, "\nKSV-0010\n"), "one entry per id")
+	out, err = Bridge{scanner: scannerGrype, filename: testGrypeYAML}.Render(doc, core.Options{})
+	require.NoError(t, err)
+	assert.Contains(t, out.Remove, testGrypeYAML, "grype reports no misconfiguration")
+}

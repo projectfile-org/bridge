@@ -33,30 +33,44 @@ const (
 	wordPrivileged = "privileged"
 	// wordUnconfined is the trust word and the library value that lift seccomp, AppArmor and /proc masking.
 	wordUnconfined = "unconfined"
+	// The trust words that add a capability, a device or host access.
+	wordNetworkAdmin    = "network-admin"
+	wordFuseDevice      = "fuse-device"
+	wordTunDevice       = "tun-device"
+	wordKernelLog       = "kernel-log"
+	wordIPForward       = "ip-forward"
+	wordHostNetwork     = "host-network"
+	wordHostPID         = "host-pid"
+	wordHostFilesystem  = "host-filesystem"
+	wordContainerSocket = "container-socket"
+	// ksvHostPath is the trivy check every hostPath volume trips.
+	ksvHostPath = "KSV-0023"
+	// ksvDropAll is the trivy check every container not dropping ALL capabilities trips.
+	ksvDropAll = "KSV-0106"
 )
 
 // shapes are the deploy shapes the library chart runs as they are named.
 var shapes = map[string]bool{"singleton": true, "scalable": true, "per-machine": true, "once": true}
 
 // capabilities maps each `trust.requires` word to the Linux capability it adds.
-var capabilities = map[string]string{"network-admin": "NET_ADMIN", "fuse-device": "SYS_ADMIN"}
+var capabilities = map[string]string{wordNetworkAdmin: "NET_ADMIN", wordFuseDevice: "SYS_ADMIN"}
 
 // devices maps each `trust.requires` word to the host character device it mounts.
-var devices = map[string]string{"tun-device": "/dev/net/tun", "fuse-device": "/dev/fuse", "kernel-log": "/dev/kmsg"}
+var devices = map[string]string{wordTunDevice: "/dev/net/tun", wordFuseDevice: "/dev/fuse", wordKernelLog: "/dev/kmsg"}
 
 // hostPowers maps each `trust.requires` word to the host access it sets in the library values.
 var hostPowers = map[string]func(*libValues){
-	wordPrivileged:     func(v *libValues) { v.Privileged = true },
-	wordUnconfined:     func(v *libValues) { v.Unconfined = true },
-	"ip-forward":       func(v *libValues) { v.Sysctls = map[string]string{"net.ipv4.ip_forward": "1"} },
-	"host-network":     func(v *libValues) { v.host().Network = true },
-	"host-pid":         func(v *libValues) { v.host().PID = true },
-	"host-filesystem":  func(v *libValues) { v.host().Mounts = append(v.host().Mounts, hostFilesystem...) },
-	"container-socket": func(v *libValues) { v.host().Mounts = append(v.host().Mounts, containerSocket) },
+	wordPrivileged:      func(v *libValues) { v.Privileged = true },
+	wordUnconfined:      func(v *libValues) { v.Unconfined = true },
+	wordIPForward:       func(v *libValues) { v.Sysctls = map[string]string{"net.ipv4.ip_forward": "1"} },
+	wordHostNetwork:     func(v *libValues) { v.host().Network = true },
+	wordHostPID:         func(v *libValues) { v.host().PID = true },
+	wordHostFilesystem:  func(v *libValues) { v.host().Mounts = append(v.host().Mounts, hostFilesystem...) },
+	wordContainerSocket: func(v *libValues) { v.host().Mounts = append(v.host().Mounts, containerSocket) },
 }
 
 // hostNote is the values path each host power is commented on.
-var hostNote = map[string]string{wordPrivileged: wordPrivileged, wordUnconfined: wordUnconfined, "ip-forward": "sysctls", "host-network": "host.network", "host-pid": "host.pid", "host-filesystem": "host.mounts", "container-socket": "host.mounts"}
+var hostNote = map[string]string{wordPrivileged: wordPrivileged, wordUnconfined: wordUnconfined, wordIPForward: "sysctls", wordHostNetwork: "host.network", wordHostPID: "host.pid", wordHostFilesystem: "host.mounts", wordContainerSocket: "host.mounts"}
 
 // hostFilesystem mounts the node root, proc and sys read-only where node-exporter-style readers look for them.
 var hostFilesystem = []libMount{{"/", "/rootfs", ""}, {"/proc", "/host/proc", ""}, {"/sys", "/host/sys", ""}}
