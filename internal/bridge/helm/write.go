@@ -417,6 +417,10 @@ func schema(c chart) []byte {
 	for _, name := range deployunit.SortedKeys(c.values.Needs) {
 		n := c.values.Needs[name]
 		fields := map[string]any{keyAddress: nonEmpty()}
+		// An optional need defaults to an empty address, which leaves it unbound.
+		if n.Optional {
+			fields[keyAddress] = map[string]any{keyType: "string"}
+		}
 		if len(n.Protocols) > 0 {
 			fields[keySpeaks] = map[string]any{"enum": deployunit.SortedKeys(n.Protocols)}
 		}

@@ -606,6 +606,8 @@ func TestRenderOptionalNeedOwesNothing(t *testing.T) {
 	var s map[string]any
 	require.NoError(t, json.Unmarshal([]byte(files[webSchema]), &s))
 	assert.NotContains(t, s["required"], keyNeeds, "no address is owed at install")
+	store := s["properties"].(map[string]any)["projectfile"].(map[string]any)["properties"].(map[string]any)[keyNeeds].(map[string]any)["properties"].(map[string]any)[needStore].(map[string]any)
+	assert.Equal(t, map[string]any{keyType: "string"}, store["properties"].(map[string]any)[keyAddress], "the empty default address validates")
 	assert.Contains(t, files[".helm/app/README.md"], "optional, unset the workload uses its own store")
 }
 
