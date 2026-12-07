@@ -136,10 +136,10 @@ func TestTranslationGaps_Complete(t *testing.T) {
 	assert.Empty(t, got)
 }
 
-// One missing fragment in one language is exactly one gap, named by its localized path.
+// A missing translation only warns, it is never a gap.
 func TestTranslationGaps_OneMissing(t *testing.T) {
 	got := translationGaps(gapDoc, frags("a", "b"), []variantFragments{{Lang: "es", Fragments: frags("a", "b")}, {Lang: "uk", Fragments: frags("a")}})
-	assert.Equal(t, []string{"docs/uk/features.d/b.md"}, got)
+	assert.Empty(t, got)
 }
 
 // A translation whose default-language source is gone is a gap too.
@@ -148,8 +148,8 @@ func TestTranslationGaps_Orphan(t *testing.T) {
 	assert.Equal(t, []string{"docs/es/features.d/moved.md"}, got)
 }
 
-// A language carrying inherited sections only lacks every own fragment.
+// A language carrying inherited sections only is not a gap either.
 func TestTranslationGaps_InheritedOnly(t *testing.T) {
 	got := translationGaps(gapDoc, frags("a"), []variantFragments{{Lang: "uk"}})
-	assert.Equal(t, []string{"docs/uk/features.d/a.md"}, got)
+	assert.Empty(t, got)
 }

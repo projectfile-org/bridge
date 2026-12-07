@@ -147,7 +147,7 @@ func wrapAfterHeader(body []byte, lang string) []byte {
 	return append([]byte(head), wrapped...)
 }
 
-// translationGaps names every fragment one language lacks or keeps without an English source, warning once per path.
+// translationGaps warns on missing and orphaned translations, returning only the orphans.
 func translationGaps(doc pfmodel.FragmentDocument, own []Fragment, variants []variantFragments) []string {
 	canonical := make(map[string]bool, len(own))
 	for _, f := range own {
@@ -169,7 +169,6 @@ func translationGaps(doc pfmodel.FragmentDocument, own []Fragment, variants []va
 			if !translated[f.SourceName] {
 				rel := path.Join(dir, f.SourceName+".md")
 				warn.Record("fragment is not translated — the localized document omits it", "file", rel, "source", path.Join(doc.Dir, f.SourceName+".md"), "lang", v.Lang)
-				gaps = append(gaps, rel)
 			}
 		}
 	}

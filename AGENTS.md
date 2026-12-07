@@ -537,7 +537,7 @@ nests the canonical sections under localized headings. Inherited-only
 documents grow variants from the parent’s localized document alone. The
 readme’s features block prefers the same-language document and falls back to
 the canonical one with the localized `features.untranslated` note.
-`--check` counts a fragment the default language has and a declared language lacks, or the reverse, as drift (`Output.Stale`): the render cannot close that gap, only a translation, `git mv` or delete can.
+A missing translation only warns and never fails `--check`. A translated fragment with no default-language source is drift (`Output.Stale`): only a `git mv` or delete can close it.
 
 **Layout.** The locale lives in the directory, not the filename: the canonical
 (default-language) file renders at the repository root, and each other
