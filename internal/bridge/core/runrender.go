@@ -53,7 +53,7 @@ func RunRender(r Renderer, pf *projectfile.Document, opts Options) error {
 // before each file so the files stay distinguishable in the stream. Remove
 // entries print a status line, or their rewrite body when one exists.
 func previewOutput(out Output) error {
-	names := make([]string, 0, len(out.Files)+len(out.Remove))
+	names := make([]string, 0, max(len(out.Files), len(out.Remove)))
 	for k := range out.Files {
 		names = append(names, k)
 	}
