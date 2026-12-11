@@ -116,7 +116,7 @@ func (Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output, 
 		// Single term: may still carry a WITH exception clause — strip it
 		// so Text gets a resolvable base license id.
 		baseID := spdx.StripException(expr)
-		text, err := licenseText(baseID, opts.Offline)
+		text, err := spdx.Text(baseID, spdx.Options{Offline: opts.Offline})
 		if err != nil {
 			return core.Output{}, err
 		}
@@ -153,7 +153,7 @@ func (Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output, 
 	texts := make([]termText, len(terms))
 	for i, term := range terms {
 		baseID := spdx.StripException(term)
-		text, err := licenseText(baseID, opts.Offline)
+		text, err := spdx.Text(baseID, spdx.Options{Offline: opts.Offline})
 		if err != nil {
 			return core.Output{}, fmt.Errorf("LICENSE term %s: %w", term, err)
 		}

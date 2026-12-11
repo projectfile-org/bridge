@@ -1,7 +1,3 @@
-# SPDX-FileCopyrightText: 2026 Damián Búho <damian.buho@proton.me>
-#
-# SPDX-License-Identifier: MIT
-
 SIL OPEN FONT LICENSE
 
 Version 1.1 - 26 February 2007
