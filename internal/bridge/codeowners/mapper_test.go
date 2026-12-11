@@ -23,6 +23,8 @@ const (
 	testOwnerGrace    = "@grace-h"
 	testOwnerOps      = "@ops-team"
 	testCommentOwners = " owners team"
+	testSpdxTag       = "SPDX-License-Identifier"
+	testSpdxMIT       = "MIT"
 )
 
 // entriesMapper returns the single bidirectional mapper buildMappers wires.
@@ -64,7 +66,7 @@ func TestBuildMappersPaintsTheReuseHeader(t *testing.T) {
 	extDoc := &Document{}
 	entriesMapper(t, extDoc, pf)
 	// REUSE-IgnoreStart
-	assert.Contains(t, extDoc.ReuseHeader, "SPDX-License-Identifier: MIT", "the driver stamps the header it writes")
+	assert.Contains(t, extDoc.ReuseHeader, testSpdxTag+": "+testSpdxMIT, "the driver stamps the header it writes")
 	// REUSE-IgnoreEnd
 }
 

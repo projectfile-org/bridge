@@ -27,6 +27,7 @@ const (
 	pfFileName  = "projectfile.yaml"
 	stackNode   = "node"
 	stackPython = "python"
+	spdxTag     = "SPDX-License-Identifier"
 	spdxMIT     = "MIT"
 	envTrue     = "1"
 	envFalse    = "0"
@@ -44,7 +45,7 @@ func writeFixtureProjectfile(t *testing.T, dir, technologies string) {
 		"# SPDX-FileCopyrightText: 2026 Tester\n" +
 		"#\n" +
 		// REUSE-IgnoreStart
-		"# SPDX-License-Identifier: " + spdxMIT + "\n" +
+		"# " + spdxTag + ": " + spdxMIT + "\n" +
 		// REUSE-IgnoreEnd
 		"$schema: https://projectfile.org/schema/v1.json\n" +
 		"identity:\n  name: " + filepath.Base(dir) + "\n"
