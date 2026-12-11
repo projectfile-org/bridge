@@ -634,7 +634,7 @@ func resolveRef(ctx context.Context, repoURL, want string) (ref, commit string, 
 // resolveRefUncached answers WHICH version of the parent to read against the live forge.
 func resolveRefUncached(ctx context.Context, repoURL, want string) (ref, commit string, err error) {
 	if want != "" {
-		out, err := gitLsRemote(ctx, repoURL, "refs/tags/"+want, "refs/heads/"+want)
+		out, err := gitLsRemote(ctx, repoURL, nil, "refs/tags/"+want, "refs/heads/"+want)
 		if err != nil {
 			return "", "", err
 		}
@@ -645,7 +645,7 @@ func resolveRefUncached(ctx context.Context, repoURL, want string) (ref, commit 
 		return want, sha, nil
 	}
 
-	out, err := gitLsRemote(ctx, repoURL, "--tags", "--refs", "--sort=-v:refname")
+	out, err := gitLsRemote(ctx, repoURL, []string{"--tags", "--refs", "--sort=-v:refname"})
 	if err != nil {
 		return "", "", err
 	}
@@ -656,7 +656,7 @@ func resolveRefUncached(ctx context.Context, repoURL, want string) (ref, commit 
 	// No tags published: read the default branch. The copy's provenance keeps
 	// the commit (the logs print it); the heading names the parent only.
 	genlog.Warn("fragments: parent publishes no tags, reading the default branch", "parent", repoURL)
-	out, err = gitLsRemote(ctx, repoURL, "HEAD")
+	out, err = gitLsRemote(ctx, repoURL, nil, "HEAD")
 	if err != nil {
 		return "", "", err
 	}
@@ -769,10 +769,11 @@ func tarEntry(stream []byte, document string) (string, error) {
 	}
 }
 
-// gitLsRemote runs one bounded ls-remote against a validated repository URL.
-func gitLsRemote(ctx context.Context, repoURL string, args ...string) (string, error) {
-	argv := append([]string{"ls-remote"}, args...)
-	return runGit(ctx, append(argv, repoURL)...)
+// gitLsRemote runs one bounded ls-remote against a validated repository URL: options precede the repository, ref patterns follow it.
+func gitLsRemote(ctx context.Context, repoURL string, opts []string, patterns ...string) (string, error) {
+	argv := append([]string{"ls-remote"}, opts...)
+	argv = append(argv, repoURL)
+	return runGit(ctx, append(argv, patterns...)...)
 }
 
 // runGit runs one bounded git command, retrying a transport failure on netfetch's shared backoff, and returns its stdout.

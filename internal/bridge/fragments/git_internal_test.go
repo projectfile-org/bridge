@@ -30,6 +30,9 @@ import (
 // forge does, so nothing is stubbed and the commands the fetcher composes are
 // the ones that run.
 
+// featuresBody is the minimal fragment fixture every git-crossing test serves.
+const featuresBody = "# Features\n"
+
 // TestMain isolates the fixture repositories from the developer's own git:
 // the global and system config are dropped, every inherited GIT_* variable
 // goes, and the locale is pinned so a git diagnostic never arrives localized.
@@ -137,14 +140,41 @@ func TestRunGitRetriesATransportFailure(t *testing.T) {
 // floating version read uses: every option precedes the repository, so git
 // orders the tags itself and nothing here has to know semver.
 func TestGitLsRemoteReadsTheSortedTagList(t *testing.T) {
-	url := gitFixture(t, map[string]string{outFeaturesName: "# Features\n"}, "v1.0.0", "v2.0.0", "v10.0.0")
+	url := gitFixture(t, map[string]string{outFeaturesName: featuresBody}, "v1.0.0", "v2.0.0", "v10.0.0")
 
-	out, err := gitLsRemote(context.Background(), url, "--tags", "--refs", "--sort=-v:refname")
+	out, err := gitLsRemote(context.Background(), url, []string{"--tags", "--refs", "--sort=-v:refname"})
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(out, fmt.Sprintf("%s\trefs/tags/", strings.Fields(out)[0])), out)
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	require.Len(t, lines, 3)
 	assert.Contains(t, lines[0], "refs/tags/v10.0.0", "git orders the versions, highest first")
+}
+
+// TestResolveRefUncachedArgOrder covers every ls-remote form: an explicit tag, a missing ref, a tagless parent falling back to HEAD, and a repository with no HEAD at all.
+func TestResolveRefUncachedArgOrder(t *testing.T) {
+	ctx := context.Background()
+	url := gitFixture(t, map[string]string{outFeaturesName: featuresBody}, "v1.0.0")
+
+	ref, commit, err := resolveRefUncached(ctx, url, "v1.0.0")
+	require.NoError(t, err)
+	assert.Equal(t, "v1.0.0", ref)
+	assert.NotEmpty(t, commit, "an explicit tag resolves to its sha")
+
+	_, _, err = resolveRefUncached(ctx, url, "nope")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `ref "nope" not found at `+url)
+
+	tagless := gitFixture(t, map[string]string{outFeaturesName: featuresBody})
+	ref, commit, err = resolveRefUncached(ctx, tagless, "")
+	require.NoError(t, err)
+	assert.Empty(t, ref, "a parent publishing no tags reads HEAD")
+	assert.NotEmpty(t, commit)
+
+	empty := t.TempDir()
+	fixtureGit(t, empty, "init", "--quiet", "--bare")
+	_, _, err = resolveRefUncached(ctx, empty, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no HEAD at "+empty)
 }
 
 // TestArchiveRefNamesTheRefToAskFor pins the ref sent to the server: the
