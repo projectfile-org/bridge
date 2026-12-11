@@ -296,3 +296,24 @@ func TestBridgePolicyAlwaysOverwrites(t *testing.T) {
 	assert.Equal(t, core.Policy{}, b.Policy(),
 		"LICENSE must have no write gate — it cannot host the pf-cli marker")
 }
+
+func TestRenderCompoundOverviewCarriesEveryText(t *testing.T) {
+	b := license.Bridge{}
+	pf := docWithLicense("MIT OR Apache-2.0")
+	out, err := b.Render(pf, core.Options{Offline: true})
+	require.NoError(t, err)
+	overview := string(out.Files["LICENSE"])
+	for _, id := range []string{"MIT", "Apache-2.0"} {
+		assert.Contains(t, overview, string(out.Files["LICENSES/"+id+".txt"]), "overview must carry the full %s text", id)
+	}
+}
+
+func TestRenderStripsCorpusHeader(t *testing.T) {
+	b := license.Bridge{}
+	pf := docWithLicense("MIT OR Apache-2.0")
+	out, err := b.Render(pf, core.Options{Offline: true})
+	require.NoError(t, err)
+	for name, body := range out.Files {
+		assert.NotContains(t, string(body), "SPDX-License-Identifier", "%s must not carry the corpus REUSE header", name)
+	}
+}

@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"kiota.ch/projectfile/core/v2/pkg/genlog"
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
+	"kiota.ch/projectfile/core/v2/pkg/spdx"
 )
 
 // stat is a thin indirection for Bridge.Exists so tests can be added later
@@ -66,4 +68,22 @@ func validateRelPath(p string) error {
 		return fmt.Errorf("path escapes the project root via '..'")
 	}
 	return nil
+}
+
+// licenseText resolves one SPDX text without the leading `#` REUSE header the embedded corpus carries.
+func licenseText(id string, offline bool) (string, error) {
+	text, err := spdx.Text(id, spdx.Options{Offline: offline})
+	if err != nil {
+		return "", err
+	}
+	lines := strings.SplitAfter(text, "\n")
+	n := 0
+	for n < len(lines) && strings.HasPrefix(lines[n], "#") {
+		n++
+	}
+	if n == 0 {
+		return text, nil
+	}
+	genlog.DebugRow("strip", fmt.Sprintf("%d header line(s)", n), "spdx", id)
+	return strings.TrimLeft(strings.Join(lines[n:], ""), "\n"), nil
 }

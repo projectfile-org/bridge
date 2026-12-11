@@ -116,7 +116,7 @@ func (Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output, 
 		// Single term: may still carry a WITH exception clause — strip it
 		// so Text gets a resolvable base license id.
 		baseID := spdx.StripException(expr)
-		text, err := spdx.Text(baseID, spdx.Options{Offline: opts.Offline})
+		text, err := licenseText(baseID, opts.Offline)
 		if err != nil {
 			return core.Output{}, err
 		}
@@ -150,12 +150,31 @@ func (Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output, 
 			fmt.Sprintf("%d declared file(s): %s", len(declared), strings.Join(declared, ", ")),
 			"license.file", "")
 	}
+	texts := make([]termText, len(terms))
+	for i, term := range terms {
+		baseID := spdx.StripException(term)
+		text, err := licenseText(baseID, opts.Offline)
+		if err != nil {
+			return core.Output{}, fmt.Errorf("LICENSE term %s: %w", term, err)
+		}
+		// LICENSES/<id>.txt is always emitted so `reuse lint` resolves the
+		// expression regardless of declared paths. Default: substituted.
+		emitReuseFile(files, baseID, text, vars, !opts.ReuseCanonical)
+		texts[i] = termText{ID: baseID, Text: spdx.Substitute(text, vars)}
+		genlog.DebugRow("reuse",
+			"LICENSES/"+baseID+".txt ("+reuseMode(opts.ReuseCanonical)+")", "spdx", baseID)
+		// Declared per-term paths carry the substituted copy (legacy fan-out).
+		if key := termKeys[i]; key != "" {
+			files[key] = []byte(spdx.Substitute(text, vars))
+		}
+	}
 	body, err := core.Render(opts.Dir, "LICENSE.tmpl", compoundView{
 		Expression:  expr,
 		Conjunction: conj,
 		Terms:       terms,
 		Holders:     vars.Holders,
 		Year:        vars.Year,
+		Texts:       texts,
 	})
 	if err != nil {
 		return core.Output{}, err
@@ -165,22 +184,6 @@ func (Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output, 
 	// otherwise the top-level LICENSE carries the conjunction summary.
 	if len(declared) < len(terms) {
 		files[filenameLicense] = body
-	}
-	for i, term := range terms {
-		baseID := spdx.StripException(term)
-		text, err := spdx.Text(baseID, spdx.Options{Offline: opts.Offline})
-		if err != nil {
-			return core.Output{}, fmt.Errorf("LICENSE term %s: %w", term, err)
-		}
-		// LICENSES/<id>.txt is always emitted so `reuse lint` resolves the
-		// expression regardless of declared paths. Default: substituted.
-		emitReuseFile(files, baseID, text, vars, !opts.ReuseCanonical)
-		genlog.DebugRow("reuse",
-			"LICENSES/"+baseID+".txt ("+reuseMode(opts.ReuseCanonical)+")", "spdx", baseID)
-		// Declared per-term paths carry the substituted copy (legacy fan-out).
-		if key := termKeys[i]; key != "" {
-			files[key] = []byte(spdx.Substitute(text, vars))
-		}
 	}
 	return core.Output{Files: files}, nil
 }

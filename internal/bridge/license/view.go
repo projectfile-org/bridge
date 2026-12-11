@@ -13,4 +13,11 @@ type compoundView struct {
 	Terms       []string
 	Holders     []string
 	Year        int
+	Texts       []termText
+}
+
+// termText is one term's full licence text, appended to the overview.
+type termText struct {
+	ID   string
+	Text string
 }
