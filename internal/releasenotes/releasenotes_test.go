@@ -293,6 +293,20 @@ func TestRenderForge(t *testing.T) {
 	assert.NotContains(t, got, "latest")
 }
 
+// TestRenderForgeWithoutExtensions proves a document carrying no org.projectfile namespace renders instead of panicking on a nil extensions map.
+func TestRenderForgeWithoutExtensions(t *testing.T) {
+	r := newRepo(t)
+	r.commit("Ann", "feat: first", map[string]string{fixtureDoc: "identity:\n  name: x\n  version: 1.2.0\n"})
+	r.git("Ann", "tag", fixtureTag)
+
+	got, err := RenderForge(ForgeOptions{
+		Options: Options{Dir: r.dir, Tag: fixtureTag, Prefix: "v"},
+		Forge:   fixtureForge, Server: fixtureHost, Repo: fixtureRepo,
+	})
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(got, ForgeMarker+"\n"))
+}
+
 func TestChecksumListNeedsItsSignature(t *testing.T) {
 	bin := "x-darwin-arm64"
 	assert.Equal(t, sums, checksumList([]string{bin, sums, sums + ".asc"}))

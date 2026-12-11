@@ -63,7 +63,7 @@ func RenderForge(fo ForgeOptions) (string, error) {
 	pinRelease(pf, fo.Options)
 	derive.AddVirtual(pf)
 	repoURL := strings.TrimSuffix(fo.Server, "/") + "/" + fo.Repo
-	setPath(pf.Extensions, repoURL, strings.Split("org.projectfile.forge.remotes.github.url", ".")...)
+	pf.Extensions = setPath(pf.Extensions, repoURL, strings.Split("org.projectfile.forge.remotes.github.url", ".")...)
 	setBinaryPrefix(pf)
 	applyReleaseProse(pf)
 
@@ -115,7 +115,7 @@ func pinRelease(pf *projectfile.Document, opts Options) {
 		{opts.Tag, "org.projectfile.readme.tag"},
 		{"download/" + opts.Tag, "org.projectfile.readme.download"},
 	} {
-		setPath(pf.Extensions, pin.value, strings.Split(pin.path, ".")...)
+		pf.Extensions = setPath(pf.Extensions, pin.value, strings.Split(pin.path, ".")...)
 		genlog.Debug("install pinned", "path", pin.path, "value", pin.value)
 	}
 	pinLadder(pf, strings.TrimPrefix(opts.Tag, opts.Prefix))

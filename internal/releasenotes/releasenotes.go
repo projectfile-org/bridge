@@ -619,7 +619,11 @@ func writeContributors(b *strings.Builder, g git, commits []commit, from string)
 }
 
 // setPath stores value at the nested map path, creating the maps it lacks.
-func setPath(m map[string]any, value string, path ...string) {
+func setPath(m map[string]any, value string, path ...string) map[string]any {
+	if m == nil {
+		m = map[string]any{}
+	}
+	root := m
 	for _, key := range path[:len(path)-1] {
 		next, ok := m[key].(map[string]any)
 		if !ok {
@@ -629,4 +633,5 @@ func setPath(m map[string]any, value string, path ...string) {
 		m = next
 	}
 	m[path[len(path)-1]] = value
+	return root
 }
