@@ -26,10 +26,14 @@ func remotesRepo(t *testing.T) string {
 		t.Skip("git not available")
 	}
 	dir := t.TempDir()
-	require.NoError(t, exec.Command("git", "-C", dir, "init", "--quiet").Run())
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = gitEnv()
+		require.NoError(t, cmd.Run(), "git %v", args)
+	}
+	run("init", "--quiet")
 	addRemote := func(name, url string) {
-		require.NoError(t, exec.Command("git", "-C", dir, "remote", "add", name, url).Run(),
-			"git remote add %s", name)
+		run("remote", "add", name, url)
 	}
 	addRemote("origin", "https://github.com/acme/proj.git")
 	addRemote("codeberg", "https://codeberg.org/acme/proj.git")
