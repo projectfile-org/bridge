@@ -210,6 +210,11 @@ func acknowledgedVulns(pf *projectfile.Document) []ackView {
 	}
 	out := make([]ackView, 0, len(vuln.Suppress))
 	for _, s := range vuln.Suppress {
+		// A package scope names every advisory of the package at once, so there is no single ID to link.
+		if s.Package != "" {
+			out = append(out, ackView{ID: s.Package + " (package)", Reason: s.Reason})
+			continue
+		}
 		if s.ID == "" {
 			continue
 		}

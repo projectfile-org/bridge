@@ -99,12 +99,18 @@ func (b Bridge) Render(pf *projectfile.Document, opts core.Options) (core.Output
 	return core.Output{Files: map[string][]byte{b.filename: body}}, nil
 }
 
-// reported keeps the entries this scanner can report: a trivy misconfiguration ID reaches .trivyignore only.
+// reported keeps the entries this scanner can report: a package-scoped entry reaches grype only (the one
+// scanner with a package-level ignore), and a trivy misconfiguration ID reaches .trivyignore only.
 func (b Bridge) reported(in []pfmodel.VulnerabilitySuppress) []pfmodel.VulnerabilitySuppress {
-	if b.scanner == scannerTrivy {
-		return in
+	out := slices.Clone(in)
+	if b.scanner != scannerGrype {
+		out = slices.DeleteFunc(out, func(e pfmodel.VulnerabilitySuppress) bool { return e.Package != "" })
 	}
-	out := slices.DeleteFunc(slices.Clone(in), func(e pfmodel.VulnerabilitySuppress) bool { return advisory.Misconfig(e.ID) })
+	if b.scanner != scannerTrivy {
+		out = slices.DeleteFunc(out, func(e pfmodel.VulnerabilitySuppress) bool {
+			return e.Package == "" && advisory.Misconfig(e.ID)
+		})
+	}
 	genlog.Debug("vulnerability suppressions scoped", "scanner", b.scanner, "kept", len(out), "dropped", len(in)-len(out))
 	return out
 }
@@ -159,17 +165,32 @@ func (b Bridge) assemble(pf *projectfile.Document, suppress []pfmodel.Vulnerabil
 // dedupSorted returns the suppress entries de-duplicated by ID and sorted alphanumerically, so
 // output is stable regardless of projectfile list order or duplicate entries.
 func dedupSorted(in []pfmodel.VulnerabilitySuppress) []pfmodel.VulnerabilitySuppress {
-	seen := make(map[string]bool, len(in)) // first entry per ID wins
+	seen := make(map[string]bool, len(in)) // first entry per ID (or package) wins
 	out := make([]pfmodel.VulnerabilitySuppress, 0, len(in))
 	for _, e := range in {
-		if e.ID == "" || seen[e.ID] {
+		key := suppressKey(e)
+		if key == "" || seen[key] {
 			continue
 		}
-		seen[e.ID] = true
+		seen[key] = true
 		out = append(out, e)
 	}
-	slices.SortFunc(out, func(a, b pfmodel.VulnerabilitySuppress) int { return advisory.Compare(a.ID, b.ID) })
+	slices.SortFunc(out, func(a, b pfmodel.VulnerabilitySuppress) int {
+		return advisory.Compare(suppressKey(a), suppressKey(b))
+	})
 	return out
+}
+
+// suppressKey is the entry's identity: its advisory ID, or the package name for a package-scoped entry.
+// A package scope prefixes the key so it never collides with an advisory ID.
+func suppressKey(e pfmodel.VulnerabilitySuppress) string {
+	if e.ID != "" {
+		return e.ID
+	}
+	if e.Package != "" {
+		return "package:" + e.Package
+	}
+	return ""
 }
 
 // vulnBanner is the top-of-file block for vulnerability ignore files. It names
@@ -223,6 +244,15 @@ func writeGrype(buf *bytes.Buffer, entries []pfmodel.VulnerabilitySuppress) {
 	buf.WriteString("ignore:\n")
 	for _, e := range entries {
 		writeComments(buf, "  ", "#", e)
+		// A package scope names no advisory: grype matches every vulnerability of that package.
+		if e.Package != "" {
+			if e.Reason != "" {
+				fmt.Fprintf(buf, "  - package:\n      name: %s  # %s\n", e.Package, e.Reason)
+			} else {
+				fmt.Fprintf(buf, "  - package:\n      name: %s\n", e.Package)
+			}
+			continue
+		}
 		if e.Reason != "" {
 			fmt.Fprintf(buf, "  - vulnerability: %s  # %s\n", e.ID, e.Reason)
 		} else {

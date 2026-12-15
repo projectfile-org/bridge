@@ -55,14 +55,15 @@ func TestEditorsReadsTheUseList(t *testing.T) {
 	assert.Equal(t, []string{"vscode"}, ext.Use)
 }
 
-// TestVulnerabilitiesAcceptsBothSuppressForms pins the shorthand and the structured form, and the drop of an entry with no ID.
+// TestVulnerabilitiesAcceptsBothSuppressForms pins the shorthand and the structured form, and the drop of an entry with neither an ID nor a package.
 func TestVulnerabilitiesAcceptsBothSuppressForms(t *testing.T) {
 	ext, err := GetVulnerabilitiesExtension(extDoc(VulnerabilitiesExtensionNS, map[string]any{
 		keyGenerate: []any{"trivy"},
 		"suppress": []any{
 			"CVE-2024-0001",
 			map[string]any{"id": "CVE-2024-0002", "reason": "blocked upstream"},
-			map[string]any{"reason": "no id"},
+			map[string]any{"package": "linux-libc-dev", keyReason: "kernel headers"},
+			map[string]any{keyReason: "no id"},
 			42,
 		},
 	}))
@@ -72,6 +73,7 @@ func TestVulnerabilitiesAcceptsBothSuppressForms(t *testing.T) {
 	assert.Equal(t, []VulnerabilitySuppress{
 		{ID: "CVE-2024-0001"},
 		{ID: "CVE-2024-0002", Reason: "blocked upstream"},
+		{Package: "linux-libc-dev", Reason: "kernel headers"},
 	}, ext.Suppress)
 
 	ext, err = GetVulnerabilitiesExtension(extDoc(VulnerabilitiesExtensionNS, map[string]any{"suppress": notAMapping}))

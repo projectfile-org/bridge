@@ -156,9 +156,10 @@ type VulnerabilitiesExtension struct {
 // and surfaced in the scanner formats that support it (grype, osv); it is
 // dropped from the plain-line .trivyignore dialect.
 type VulnerabilitySuppress struct {
-	ID     string `toml:"id" yaml:"id" json:"id"`
-	Name   string `toml:"name" yaml:"name" json:"name"`
-	Reason string `toml:"reason" yaml:"reason" json:"reason"`
+	ID      string `toml:"id" yaml:"id" json:"id"`
+	Package string `toml:"package" yaml:"package" json:"package"`
+	Name    string `toml:"name" yaml:"name" json:"name"`
+	Reason  string `toml:"reason" yaml:"reason" json:"reason"`
 }
 
 // EditorsExtension binds `org.projectfile.editors`. Editors are distinct

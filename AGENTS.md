@@ -279,7 +279,10 @@ source leaves no suppression standing anywhere the family owns.
 Every vulnerability entry renders, ID sorted alphanumerically (`internal/advisory.Compare`:
 `CVE-2026-9999` before `CVE-2026-10000`), under a name comment line and a
 database-link comment line (NVD for `CVE-`, GitHub for `GHSA-`, pkg.go.dev for
-`GO-`, osv.dev otherwise); SECURITY.md links the same IDs. The name is the
+`GO-`, osv.dev otherwise); SECURITY.md links the same IDs. An entry may scope a
+whole PACKAGE (`package:` instead of `id`, for a dependency whose CVEs never
+stop and never apply): grype renders it as `ignore[].package.name`, and a
+scanner that cannot express it retires its file when nothing else remains. The name is the
 entry’s `name`, else the osv.dev title, read through the shared
 `$XDG_CACHE_HOME/pf/osv/<ID>.txt` slot, eight requests at a time. `--check`
 and `--preview` look names up the same way so they match what a write

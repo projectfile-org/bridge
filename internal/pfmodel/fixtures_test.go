@@ -39,6 +39,7 @@ const (
 	keyPattern     = "pattern"
 	keyPrerelease  = "prerelease"
 	keyPush        = "push"
+	keyReason      = "reason"
 	keyTitle       = "title"
 	keyTopics      = "topics"
 	keyWhen        = "when"

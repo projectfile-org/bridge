@@ -23,6 +23,7 @@ const (
 	testGrypeYAML   = ".grype.yaml"
 	testCVE1        = "CVE-2026-1"
 	testCVE2        = "CVE-2025-2"
+	testPkg         = "linux-libc-dev"
 )
 
 // sampleDoc builds a Document carrying the vulnerabilities extension in the
@@ -31,7 +32,13 @@ const (
 func sampleDoc(suppress []pfmodel.VulnerabilitySuppress, generate ...string) *projectfile.Document {
 	sup := make([]any, len(suppress))
 	for i, e := range suppress {
-		entry := map[string]any{"id": e.ID}
+		entry := map[string]any{}
+		if e.ID != "" {
+			entry["id"] = e.ID
+		}
+		if e.Package != "" {
+			entry["package"] = e.Package
+		}
 		if e.Reason != "" {
 			entry["reason"] = e.Reason
 		}
@@ -121,9 +128,14 @@ func TestDedupSorted(t *testing.T) {
 		{ID: testCVE2},
 		{ID: testCVE1}, // dup
 		{ID: ""},
+		{Package: testPkg},
+		{Package: testPkg}, // dup
+		{ID: ""},
 	}
 	out := dedupSorted(in)
-	assert.Equal(t, []string{testCVE2, testCVE1}, []string{out[0].ID, out[1].ID})
+	assert.Equal(t, []string{testCVE2, testCVE1, "package:" + testPkg}, []string{
+		out[0].ID, out[1].ID, "package:" + out[2].Package,
+	})
 }
 
 // Empty / absent suppress list emits no file for any scanner.
@@ -171,6 +183,23 @@ func TestMisconfigOnlyRetiresOtherScanners(t *testing.T) {
 	out, err := Bridge{scanner: scannerTrivy, filename: testTrivyIgnore}.Render(doc, core.Options{})
 	require.NoError(t, err)
 	assert.Contains(t, string(out.Files[testTrivyIgnore]), "https://avd.aquasec.com/misconfig/ksv-0116")
+}
+
+// A package-scoped entry reaches grype only: it is the one scanner with a package-level ignore rule.
+func TestPackageScopeReachesGrypeOnly(t *testing.T) {
+	doc := sampleDoc([]pfmodel.VulnerabilitySuppress{{Package: testPkg, Reason: "kernel headers"}})
+	for _, s := range []string{scannerTrivy, scannerOSV, scannerAuditCI} {
+		out, err := Bridge{scanner: s, filename: s}.Render(doc, core.Options{})
+		require.NoError(t, err)
+		assert.Empty(t, out.Files, s)
+		assert.Contains(t, out.Remove, s, s)
+	}
+	out, err := Bridge{scanner: scannerGrype, filename: testGrypeYAML}.Render(doc, core.Options{})
+	require.NoError(t, err)
+	body := string(out.Files[testGrypeYAML])
+	assert.Contains(t, body, "- package:")
+	assert.Contains(t, body, "name: linux-libc-dev  # kernel headers")
+	assert.NotContains(t, body, "- vulnerability:")
 }
 
 // `generate` opts a project out of scanners it does not run.

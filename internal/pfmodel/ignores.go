@@ -100,11 +100,12 @@ func parseSuppressList(list []any) []VulnerabilitySuppress {
 			continue
 		}
 		s := VulnerabilitySuppress{
-			ID:     strVal(m, "id"),
-			Name:   strVal(m, "name"),
-			Reason: strVal(m, "reason"),
+			ID:      strVal(m, "id"),
+			Package: strVal(m, "package"),
+			Name:    strVal(m, "name"),
+			Reason:  strVal(m, "reason"),
 		}
-		if s.ID != "" {
+		if s.ID != "" || s.Package != "" {
 			out = append(out, s)
 		}
 	}
