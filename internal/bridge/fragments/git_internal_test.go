@@ -308,6 +308,44 @@ func TestTarStreamReadersHandleOddArchives(t *testing.T) {
 	assert.True(t, errors.Is(err, io.ErrUnexpectedEOF), err.Error())
 }
 
+// TestCappedBufferFailsPastTheLimit pins the stdout cap at its edge: exactly max bytes pass, one more fails and leaves the collected bytes intact.
+func TestCappedBufferFailsPastTheLimit(t *testing.T) {
+	b := &cappedBuffer{max: 4}
+	n, err := b.Write([]byte("abcd"))
+	require.NoError(t, err)
+	assert.Equal(t, 4, n)
+	assert.False(t, b.over)
+
+	_, err = b.Write([]byte("x"))
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, errGitOutputTooLarge), err.Error())
+	assert.True(t, b.over)
+	assert.Equal(t, "abcd", b.buf.String())
+}
+
+// TestTailBufferKeepsTheNewestBytes pins the stderr cap: a write past it keeps the tail, so the last diagnostic survives.
+func TestTailBufferKeepsTheNewestBytes(t *testing.T) {
+	b := &tailBuffer{max: 4}
+	_, err := b.Write([]byte("abcdef"))
+	require.NoError(t, err)
+	assert.Equal(t, "cdef", b.buf.String(), "one oversized write keeps its own tail")
+
+	_, err = b.Write([]byte("gh"))
+	require.NoError(t, err)
+	assert.Equal(t, "efgh", b.buf.String())
+}
+
+// TestTarEntryRefusesAnOversizedMember pins the entry cap: a header declaring more than maxArchiveEntry is refused before its body is read.
+func TestTarEntryRefusesAnOversizedMember(t *testing.T) {
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	require.NoError(t, w.WriteHeader(&tar.Header{Name: outFeaturesName, Mode: 0o644, Size: maxArchiveEntry + 1, Typeflag: tar.TypeReg}))
+	// Neither the body nor Close: the reader must refuse on the header alone.
+	_, err := tarEntry(buf.Bytes(), outFeaturesName)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "over the")
+}
+
 // TestNormalizeInheritedHandlesTildeFences pins the second fence dialect: a
 // parent that fences its examples with ~~~ keeps them whole.
 func TestNormalizeInheritedHandlesTildeFences(t *testing.T) {

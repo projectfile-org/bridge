@@ -36,6 +36,15 @@ import (
 // generate by seconds, never stall the docs build.
 const gitTimeout = 30 * time.Second
 
+// maxGitOutput bounds one git command's stdout: an archive of documents, so a stream past this is a runaway, not content.
+const maxGitOutput = 64 << 20
+
+// maxGitStderr bounds the diagnostic kept for an error message.
+const maxGitStderr = 32 << 10
+
+// maxArchiveEntry bounds one member read out of a git archive: a document is prose, so an entry past this is a bomb, not a document.
+const maxArchiveEntry = 16 << 20
+
 // headingRE matches the H1 and H2 headings a parent document owns. They are
 // dropped when nesting: the child's document owns the H1, and the copy renders
 // under the child's own H2, so what survives is the parent's H3 entries — which
@@ -706,6 +715,14 @@ func fetchArchiveMap(ctx context.Context, repoURL, aref string, paths []string) 
 	return tarEntries([]byte(out), paths)
 }
 
+// readArchiveEntry reads one regular member under the size limit, refusing an oversized entry instead of truncating it.
+func readArchiveEntry(reader *tar.Reader, header *tar.Header) ([]byte, error) {
+	if header.Size > maxArchiveEntry {
+		return nil, fmt.Errorf("archive member %s: %d bytes over the %d-byte limit", header.Name, header.Size, maxArchiveEntry)
+	}
+	return io.ReadAll(io.LimitReader(reader, maxArchiveEntry))
+}
+
 // tarEntries pulls every requested file out of a tar stream, matching each member to its longest requested suffix so a localized path never shadows its canonical one.
 func tarEntries(stream []byte, paths []string) (map[string]string, error) {
 	found := map[string]string{}
@@ -736,7 +753,7 @@ func tarEntries(stream []byte, paths []string) (map[string]string, error) {
 		if _, taken := found[best]; taken {
 			continue
 		}
-		body, err := io.ReadAll(reader)
+		body, err := readArchiveEntry(reader, header)
 		if err != nil {
 			return nil, err
 		}
@@ -761,7 +778,7 @@ func tarEntry(stream []byte, document string) (string, error) {
 			genlog.Debug("fragments: skipping archive member", "member", header.Name, "want", document)
 			continue
 		}
-		body, err := io.ReadAll(reader)
+		body, err := readArchiveEntry(reader, header)
 		if err != nil {
 			return "", err
 		}
@@ -790,7 +807,39 @@ func runGit(ctx context.Context, argv ...string) (string, error) {
 	}
 }
 
-// gitOnce is one attempt: bounded by gitTimeout, with credential prompting off.
+// errGitOutputTooLarge marks a git command whose stdout passed maxGitOutput.
+var errGitOutputTooLarge = errors.New("git output over the limit")
+
+// cappedBuffer keeps at most max bytes and fails the write past it, so a runaway stream aborts the command.
+type cappedBuffer struct {
+	buf  bytes.Buffer
+	max  int
+	over bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.buf.Len()+len(p) > b.max {
+		b.over = true
+		return 0, errGitOutputTooLarge
+	}
+	return b.buf.Write(p)
+}
+
+// tailBuffer keeps at most max bytes, dropping the oldest, so stderr never grows without bound.
+type tailBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.buf.Write(p)
+	if over := b.buf.Len() - b.max; over > 0 {
+		b.buf.Next(over)
+	}
+	return len(p), nil
+}
+
+// gitOnce is one attempt: bounded by gitTimeout and by the output caps, with credential prompting off.
 func gitOnce(ctx context.Context, argv ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
@@ -799,15 +848,21 @@ func gitOnce(ctx context.Context, argv ...string) (string, error) {
 	// option nor a remote-helper transport that executes a command.
 	cmd := exec.CommandContext(ctx, "git", argv...)
 	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0")
-	out, err := cmd.Output()
-	if err != nil {
+	stdout := &cappedBuffer{max: maxGitOutput}
+	stderr := &tailBuffer{max: maxGitStderr}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		if stdout.over {
+			return "", fmt.Errorf("git %s: output over the %d-byte limit", argv[0], maxGitOutput)
+		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return "", fmt.Errorf("git %s: %w: %s", argv[0], err, strings.TrimSpace(string(exitErr.Stderr)))
+			return "", fmt.Errorf("git %s: %w: %s", argv[0], err, strings.TrimSpace(stderr.buf.String()))
 		}
 		return "", fmt.Errorf("git %s: %w", argv[0], err)
 	}
-	return string(out), nil
+	return stdout.buf.String(), nil
 }
 
 // transientGit reports a transport, DNS or dropped-connection git failure, never a pathspec, ref or auth refusal.
