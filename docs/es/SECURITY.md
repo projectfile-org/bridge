@@ -72,6 +72,18 @@ aplica a este proyecto):
 
 | ID | Motivo |
 | --- | --- |
+| [CVE-2026-97044](https://nvd.nist.gov/vuln/detail/CVE-2026-97044) | blocked by upstream |
+| [CVE-2026-97047](https://nvd.nist.gov/vuln/detail/CVE-2026-97047) | blocked by upstream |
+| [CVE-2026-97048](https://nvd.nist.gov/vuln/detail/CVE-2026-97048) | blocked by upstream |
+| [CVE-2026-97049](https://nvd.nist.gov/vuln/detail/CVE-2026-97049) | blocked by upstream |
+| [CVE-2026-97050](https://nvd.nist.gov/vuln/detail/CVE-2026-97050) | blocked by upstream |
+| [CVE-2026-97053](https://nvd.nist.gov/vuln/detail/CVE-2026-97053) | blocked by upstream |
+| [GO-2026-7037](https://pkg.go.dev/vuln/GO-2026-7037) | blocked by upstream |
+| [GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038) | blocked by upstream |
+| [GO-2026-7039](https://pkg.go.dev/vuln/GO-2026-7039) | blocked by upstream |
+| [GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049) | blocked by upstream |
+| [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) | blocked by upstream |
+| [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) | blocked by upstream |
 | [KSV-0021](https://avd.aquasec.com/misconfig/ksv-0021) | by design, generated charts run in group 0 so b19 images start under any uid |
 | [KSV-0116](https://avd.aquasec.com/misconfig/ksv-0116) | by design, generated charts run in group 0 so b19 images start under any uid |
 

@@ -27,6 +27,7 @@ includes:
   - .makefile/library/languages/go.yaml
   - .makefile/library/traits/binary/torrent.yaml
   - .makefile/library/traits/go/binary.yaml
+  - .makefile/library/vulnerabilities/go/stdlib/1.27.yaml
   - https://kiota.ch/damian-buho/metadata/raw/branch/main/forge/github.yaml
   - https://kiota.ch/damian-buho/metadata/raw/branch/main/include.yaml
   - https://kiota.ch/damian-buho/metadata/raw/branch/main/registry/dockerhub.yaml
