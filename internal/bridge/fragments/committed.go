@@ -41,7 +41,7 @@ func extractInherited(projectDir, out, projectHeading string) ([]inheritedEntry,
 	var sections []inheritedEntry
 	current := -1
 	fence := ""
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if fence != "" {
 			if current >= 0 {

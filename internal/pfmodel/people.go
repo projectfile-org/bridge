@@ -6,6 +6,7 @@ package pfmodel
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -215,12 +216,7 @@ func CopyrightHolderNames(doc *projectfile.Document) []string {
 }
 
 func roleContains(roles []string, want string) bool {
-	for _, r := range roles {
-		if r == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(roles, want)
 }
 
 // yearOf extracts the leading YYYY out of an ISO-8601 date string. Returns 0

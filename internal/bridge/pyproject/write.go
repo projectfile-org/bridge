@@ -6,7 +6,9 @@ package pyproject
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -56,9 +58,7 @@ func Write(dir string, doc *Document) error {
 	// Paint known keys onto the existing sub-table — typed wins where set,
 	// existing keeps any field omitempty dropped. Effect: unknown sub-keys
 	// survive; known sub-keys reflect the typed view.
-	for k, v := range typed {
-		existing[k] = v
-	}
+	maps.Copy(existing, typed)
 
 	// Remove any known keys that are now empty in the typed view but still
 	// present in `existing` from a prior read — otherwise clearing a field
@@ -191,8 +191,8 @@ func tomlTableRoot(header string) string {
 // blank line ahead of it; trailing blanks after that point are dropped.
 func appendAfterLastContent(lines, block []string) []string {
 	last := -1
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.TrimSpace(lines[i]) != "" {
+	for i, line := range slices.Backward(lines) {
+		if strings.TrimSpace(line) != "" {
 			last = i
 			break
 		}

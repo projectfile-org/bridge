@@ -110,11 +110,11 @@ func forgePageURL(remote string, kinds map[string]string) string {
 func parseForgeLocator(remote string) (host, path string) {
 	if strings.HasPrefix(remote, "git@") || (!strings.Contains(remote, "://") && strings.Contains(remote, ":")) {
 		rest := strings.TrimPrefix(remote, "git@")
-		i := strings.Index(rest, ":")
-		if i < 0 {
+		before, after, ok := strings.Cut(rest, ":")
+		if !ok {
 			return "", ""
 		}
-		return rest[:i], strings.TrimPrefix(rest[i+1:], "/")
+		return before, strings.TrimPrefix(after, "/")
 	}
 	u, err := url.Parse(remote)
 	if err != nil || u.Host == "" {
@@ -152,7 +152,7 @@ func remoteEntries(root string) []remoteEntry {
 	}
 	seen := map[string]bool{}
 	var entries []remoteEntry
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 || seen[fields[0]] {
 			continue
@@ -180,7 +180,7 @@ func firstCommitDate(root string) string {
 		return ""
 	}
 	earliest := ""
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if line == "" {
 			continue
 		}

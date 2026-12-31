@@ -931,7 +931,7 @@ func parseFeatureSections(dir, rel string) featureOut {
 	out := featureOut{}
 	current := &out.Project
 	seenProjectH2 := false
-	for _, line := range strings.Split(string(body), "\n") {
+	for line := range strings.SplitSeq(string(body), "\n") {
 		level, text, ok := core.ParseATXHeading(line)
 		if !ok {
 			continue

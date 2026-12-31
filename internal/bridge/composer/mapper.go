@@ -6,6 +6,7 @@ package composer
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -702,8 +703,8 @@ func pfNameToComposer(namespace, name string) string {
 	if name == "" {
 		return ""
 	}
-	if strings.HasPrefix(namespace, "composer.") {
-		return strings.TrimPrefix(namespace, "composer.") + "/" + name
+	if after, ok := strings.CutPrefix(namespace, "composer."); ok {
+		return after + "/" + name
 	}
 	if vendor := namespaceLastSegment(namespace); vendor != "" {
 		return vendor + "/" + name
@@ -767,11 +768,8 @@ func personDisplayName(p projectfile.Person) string {
 func filterByRole(people []projectfile.Person, role string) []projectfile.Person {
 	var out []projectfile.Person
 	for _, p := range people {
-		for _, r := range p.Roles {
-			if r == role {
-				out = append(out, p)
-				break
-			}
+		if slices.Contains(p.Roles, role) {
+			out = append(out, p)
 		}
 	}
 	return out

@@ -22,6 +22,7 @@
 package ocisinks
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -222,9 +223,7 @@ func declaredSinks(pf *projectfile.Document) map[string]map[string]any {
 // logged.
 func composed(entry map[string]any, ref string) map[string]any {
 	m := make(map[string]any, len(entry)+1)
-	for k, v := range entry {
-		m[k] = v
-	}
+	maps.Copy(m, entry)
 	m[pfmodel.SinkRefKey] = ref
 	delete(m, pfmodel.SinkSelfRefKey)
 	if role, ok := m[pfmodel.SinkRoleKey].(string); !ok || role == "" {

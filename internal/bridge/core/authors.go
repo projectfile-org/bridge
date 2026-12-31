@@ -6,6 +6,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
@@ -73,11 +74,8 @@ func PersonDisplayName(p projectfile.Person) string {
 func PeopleWithRole(people []projectfile.Person, role string) []projectfile.Person {
 	var out []projectfile.Person
 	for _, p := range people {
-		for _, r := range p.Roles {
-			if r == role {
-				out = append(out, p)
-				break
-			}
+		if slices.Contains(p.Roles, role) {
+			out = append(out, p)
 		}
 	}
 	return out

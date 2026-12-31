@@ -68,8 +68,8 @@ func TestPublishReplacesAndAttachesAsset(t *testing.T) {
 	}))
 	defer srv.Close()
 	po := PublishOptions{
-		ForgeOptions: ForgeOptions{Options: Options{Dir: r.dir, Tag: fixtureTag, Prefix: "v"}, Forge: fixtureForge, Server: fixtureHost, Repo: fixtureRepo},
-		API:          srv.URL, Token: "secret",
+		Dir: r.dir, Tag: fixtureTag, Prefix: "v", Forge: fixtureForge, Server: fixtureHost, Repo: fixtureRepo,
+		API: srv.URL, Token: "secret",
 	}
 	_, err := Publish(t.Context(), po)
 	require.NoError(t, err)

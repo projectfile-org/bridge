@@ -5,6 +5,7 @@
 package pfmodel
 
 import (
+	"slices"
 	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
@@ -86,12 +87,7 @@ func (e *IgnoresExtension) Generates(target string) bool {
 	if e == nil || len(e.Generate) == 0 {
 		return true
 	}
-	for _, g := range e.Generate {
-		if g == target {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(e.Generate, target)
 }
 
 // Patterns is Include with Exclude applied — what the target actually emits.

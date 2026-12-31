@@ -41,7 +41,7 @@ func collectAuthors(root string) []source.PersonEntry {
 	byEmail := map[string]*bucket{}
 	var byName []*bucket
 
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		// `%aN\t%aE` — split on the first tab, not strings.Fields, because
 		// display names can contain whitespace.
 		name, email, _ := strings.Cut(line, "\t")

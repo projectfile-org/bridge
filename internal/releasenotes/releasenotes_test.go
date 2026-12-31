@@ -268,8 +268,8 @@ func TestRenderForge(t *testing.T) {
 	assert.NotContains(t, human, "Installation")
 
 	got, err := RenderForge(ForgeOptions{
-		Options: Options{Dir: r.dir, Tag: fixtureTag, Prefix: "v"},
-		Forge:   fixtureForge, Server: fixtureHost, Repo: fixtureRepo,
+		Dir: r.dir, Tag: fixtureTag, Prefix: "v",
+		Forge: fixtureForge, Server: fixtureHost, Repo: fixtureRepo,
 		Assets:  []string{"x-linux-amd64", "x-linux-amd64.asc", sums, sums + ".asc"},
 		Magnets: map[string]string{"o-x-1.2.0.magnet": "magnet:?xt=urn:btih:abc\n"},
 	})
@@ -300,8 +300,8 @@ func TestRenderForgeWithoutExtensions(t *testing.T) {
 	r.git("Ann", "tag", fixtureTag)
 
 	got, err := RenderForge(ForgeOptions{
-		Options: Options{Dir: r.dir, Tag: fixtureTag, Prefix: "v"},
-		Forge:   fixtureForge, Server: fixtureHost, Repo: fixtureRepo,
+		Dir: r.dir, Tag: fixtureTag, Prefix: "v",
+		Forge: fixtureForge, Server: fixtureHost, Repo: fixtureRepo,
 	})
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(got, ForgeMarker+"\n"))
@@ -368,8 +368,8 @@ func TestPublishPatchesOnce(t *testing.T) {
 	}))
 	defer srv.Close()
 	po := PublishOptions{
-		ForgeOptions: ForgeOptions{Options: Options{Dir: r.dir, Tag: fixtureTag, Prefix: "v"}, Forge: "kiota", Server: fixtureHost, Repo: fixtureRepo},
-		API:          srv.URL, Token: "secret",
+		Dir: r.dir, Tag: fixtureTag, Prefix: "v", Forge: "kiota", Server: fixtureHost, Repo: fixtureRepo,
+		API: srv.URL, Token: "secret",
 	}
 	for range 2 {
 		_, err := Publish(t.Context(), po)

@@ -33,8 +33,6 @@ const (
 	otherRepoURL   = "https://github.com/acme/other"
 )
 
-func strPtr(s string) *string { return &s }
-
 // resetScanVars restores the five option vars, since pflag only rewrites a global when the flag is registered.
 func resetScanVars(t *testing.T) {
 	t.Helper()
@@ -257,7 +255,7 @@ func TestApplyPartialToDocMergesScannerOutput(t *testing.T) {
 	})
 
 	t.Run("created and modified fill only an empty identity date", func(t *testing.T) {
-		scanned := &source.Partial{Created: strPtr(createdDate), Modified: strPtr(modifiedDate)}
+		scanned := &source.Partial{Created: new(createdDate), Modified: new(modifiedDate)}
 
 		filled := &projectfile.Document{}
 		applyPartialToDoc(filled, &projectfile.Document{}, scanned)
@@ -270,7 +268,7 @@ func TestApplyPartialToDocMergesScannerOutput(t *testing.T) {
 		assert.Equal(t, curatedDate, curated.Identity.Modified)
 
 		blank := &projectfile.Document{}
-		applyPartialToDoc(blank, &projectfile.Document{}, &source.Partial{Created: strPtr(""), Modified: strPtr("")})
+		applyPartialToDoc(blank, &projectfile.Document{}, &source.Partial{Created: new(""), Modified: new("")})
 		assert.Equal(t, "", blank.Identity.Created, "a blank scanned date fills nothing")
 	})
 }

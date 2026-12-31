@@ -177,7 +177,7 @@ func fetchManifest(ctx context.Context, client *http.Client, target string, toke
 // anonymousToken answers a `Bearer realm=…,service=…,scope=…` challenge without credentials.
 func anonymousToken(ctx context.Context, client *http.Client, challenge string) (string, error) {
 	params := map[string]string{}
-	for _, part := range strings.Split(strings.TrimPrefix(challenge, "Bearer "), ",") {
+	for part := range strings.SplitSeq(strings.TrimPrefix(challenge, "Bearer "), ",") {
 		if k, v, ok := strings.Cut(strings.TrimSpace(part), "="); ok {
 			params[k] = strings.Trim(v, `"`)
 		}

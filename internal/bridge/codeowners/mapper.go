@@ -6,6 +6,7 @@ package codeowners
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
@@ -201,12 +202,7 @@ func defaultOwnerEntries(pf *projectfile.Document) []pfmodel.CodeOwnersEntry {
 }
 
 func hasRole(roles []string, want string) bool {
-	for _, r := range roles {
-		if r == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(roles, want)
 }
 
 func summariseEntries(entries []pfmodel.CodeOwnersEntry) string {

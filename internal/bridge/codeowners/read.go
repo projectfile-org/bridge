@@ -88,8 +88,8 @@ func parseLine(raw string) Line {
 	if trimmed == "" {
 		return Line{Kind: KindBlank}
 	}
-	if strings.HasPrefix(trimmed, "#") {
-		return Line{Kind: KindComment, Text: strings.TrimPrefix(trimmed, "#")}
+	if after, ok := strings.CutPrefix(trimmed, "#"); ok {
+		return Line{Kind: KindComment, Text: after}
 	}
 	// Strip inline trailing comment, then split on whitespace.
 	if idx := strings.Index(trimmed, " #"); idx >= 0 {

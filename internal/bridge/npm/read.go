@@ -117,14 +117,14 @@ func ParseRepository(v any) Repository {
 	case Repository:
 		return val
 	case string:
-		if strings.HasPrefix(val, "github:") {
-			return Repository{URL: "https://github.com/" + strings.TrimPrefix(val, "github:"), Type: repoTypeGit}
+		if after, ok := strings.CutPrefix(val, "github:"); ok {
+			return Repository{URL: "https://github.com/" + after, Type: repoTypeGit}
 		}
-		if strings.HasPrefix(val, "gitlab:") {
-			return Repository{URL: "https://gitlab.com/" + strings.TrimPrefix(val, "gitlab:"), Type: repoTypeGit}
+		if after, ok := strings.CutPrefix(val, "gitlab:"); ok {
+			return Repository{URL: "https://gitlab.com/" + after, Type: repoTypeGit}
 		}
-		if strings.HasPrefix(val, "gist:") {
-			return Repository{URL: "https://gist.github.com/" + strings.TrimPrefix(val, "gist:"), Type: repoTypeGit}
+		if after, ok := strings.CutPrefix(val, "gist:"); ok {
+			return Repository{URL: "https://gist.github.com/" + after, Type: repoTypeGit}
 		}
 		if strings.HasPrefix(val, "https://") || strings.HasPrefix(val, "git+") || strings.HasPrefix(val, "git://") {
 			url := strings.TrimPrefix(val, "git+")

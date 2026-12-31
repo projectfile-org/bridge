@@ -15,6 +15,7 @@ package declared
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -122,10 +123,5 @@ func parseRun(tool, line string) (Run, bool) {
 }
 
 func hasCheck(args []string) bool {
-	for _, a := range args {
-		if a == checkFlag {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(args, checkFlag)
 }

@@ -15,6 +15,7 @@ package bridge
 import (
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 
@@ -159,10 +160,8 @@ func MatchesStack(b core.Bridge, projectStacks []string) bool {
 		return true
 	}
 	for _, bs := range bridgeStacks {
-		for _, ps := range projectStacks {
-			if bs == ps {
-				return true
-			}
+		if slices.Contains(projectStacks, bs) {
+			return true
 		}
 	}
 	return false

@@ -99,8 +99,8 @@ func (NPMSource) Extract(dir string) (*Partial, error) {
 }
 
 func npmNameToPFName(npmName string) (namespace, name string) {
-	if strings.HasPrefix(npmName, "@") {
-		parts := strings.SplitN(strings.TrimPrefix(npmName, "@"), "/", 2)
+	if after, ok := strings.CutPrefix(npmName, "@"); ok {
+		parts := strings.SplitN(after, "/", 2)
 		if len(parts) == 2 {
 			return "npm." + parts[0], parts[1]
 		}

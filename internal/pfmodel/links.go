@@ -5,6 +5,8 @@
 package pfmodel
 
 import (
+	"slices"
+
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
 )
 
@@ -116,10 +118,8 @@ func SetMainDocumentationURL(doc *projectfile.Document, url string, force bool) 
 
 // mergeTag unions a tag list with one more tag, keeping declaration order.
 func mergeTag(tags []string, tag string) []string {
-	for _, t := range tags {
-		if t == tag {
-			return tags
-		}
+	if slices.Contains(tags, tag) {
+		return tags
 	}
 	return append(append([]string{}, tags...), tag)
 }
@@ -289,11 +289,8 @@ func LinksByTag(doc *projectfile.Document, tag string) []projectfile.Link {
 	}
 	var out []projectfile.Link
 	for _, l := range doc.Links {
-		for _, t := range LinkTags(l) {
-			if t == tag {
-				out = append(out, l)
-				break
-			}
+		if slices.Contains(LinkTags(l), tag) {
+			out = append(out, l)
 		}
 	}
 	return out

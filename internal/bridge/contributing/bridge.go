@@ -651,12 +651,7 @@ func resolveProjectSocials(pf *projectfile.Document) []followLink {
 }
 
 func hasRole(roles []string, want string) bool {
-	for _, r := range roles {
-		if r == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(roles, want)
 }
 
 // filterFollows applies a Toggle to a slice of follow links. When the Toggle

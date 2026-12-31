@@ -856,8 +856,7 @@ func gitOnce(ctx context.Context, argv ...string) (string, error) {
 		if stdout.over {
 			return "", fmt.Errorf("git %s: output over the %d-byte limit", argv[0], maxGitOutput)
 		}
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
 			return "", fmt.Errorf("git %s: %w: %s", argv[0], err, strings.TrimSpace(stderr.buf.String()))
 		}
 		return "", fmt.Errorf("git %s: %w", argv[0], err)
@@ -884,7 +883,7 @@ func transientGit(err error) bool {
 
 // firstRef takes the leading "<sha>\t<ref>" line of ls-remote output.
 func firstRef(out string) (sha, name string, ok bool) {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		sha, name, found := strings.Cut(strings.TrimSpace(line), "\t")
 		if found && sha != "" {
 			return sha, name, true
@@ -961,7 +960,7 @@ func normalizeInherited(raw string) string {
 	raw = textlintDirectiveRE.ReplaceAllString(raw, "")
 	var kept []string
 	fence := ""
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		trimmed := strings.TrimSpace(line)
 		switch {
 		case fence != "":

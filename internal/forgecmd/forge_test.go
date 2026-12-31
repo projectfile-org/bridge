@@ -229,7 +229,7 @@ func writeProjectfile(t *testing.T, body string) string {
 // assertRow checks one table line: URL, kind, token, visibility and the status, the only cell that may carry spaces.
 func assertRow(t *testing.T, out, url, kind, token, visibility, status string) {
 	t.Helper()
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if !strings.HasPrefix(line, url) {
 			continue
 		}

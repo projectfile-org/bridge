@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/genlog"
@@ -257,10 +258,8 @@ func bestRole(pf *projectfile.Document, _ string) string {
 	}
 	for _, want := range rolePriority {
 		for _, roles := range sources {
-			for _, r := range roles {
-				if r == want {
-					return want
-				}
+			if slices.Contains(roles, want) {
+				return want
 			}
 		}
 	}

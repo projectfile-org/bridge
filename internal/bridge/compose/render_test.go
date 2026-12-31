@@ -5,6 +5,7 @@
 package compose
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -100,17 +101,13 @@ func doc(units map[string]any, extra map[string]any) *projectfile.Document {
 		pfmodel.DeployExtensionNS: map[string]any{pfmodel.DeployDefault: units, testConfig: nil},
 		pfmodel.HealthExtensionNS: map[string]any{"combined": map[string]any{keyCommand: []any{"healthcheck.d"}}},
 	}
-	for k, v := range extra {
-		exts[k] = v
-	}
+	maps.Copy(exts, extra)
 	return &projectfile.Document{Identity: projectfile.Identity{Name: artApp}, Extensions: exts}
 }
 
 func unit(fields map[string]any) map[string]any {
 	out := map[string]any{keyRuns: artApp, keyShape: "singleton"}
-	for k, v := range fields {
-		out[k] = v
-	}
+	maps.Copy(out, fields)
 	return out
 }
 

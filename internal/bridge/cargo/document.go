@@ -5,6 +5,8 @@
 // Package cargo models the package metadata of a Rust Cargo.toml manifest.
 package cargo
 
+import "maps"
+
 // Filename is the manifest name Cargo reads.
 const Filename = "Cargo.toml"
 
@@ -57,9 +59,7 @@ func (d *Document) Clone() *Document {
 	cp.Keywords = cloneStrings(d.Keywords)
 	if d.Foreign != nil {
 		cp.Foreign = make(map[string]bool, len(d.Foreign))
-		for k, v := range d.Foreign {
-			cp.Foreign[k] = v
-		}
+		maps.Copy(cp.Foreign, d.Foreign)
 	}
 	return &cp
 }

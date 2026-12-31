@@ -6,6 +6,7 @@ package fragments
 
 import (
 	"bytes"
+	"maps"
 	"path"
 	"strings"
 
@@ -107,9 +108,7 @@ func overCanonical(canonical []inheritedCopy, localized map[string]inheritedCopy
 	for _, c := range canonical {
 		merged[slug(c.Name)] = c
 	}
-	for name, copied := range localized {
-		merged[name] = copied
-	}
+	maps.Copy(merged, localized)
 	for _, c := range canonical {
 		if _, translated := localized[slug(c.Name)]; !translated {
 			genlog.Debug("fragments: parent publishes no localized document, nesting the canonical copy",

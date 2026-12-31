@@ -157,7 +157,7 @@ func prependHeadComment(head, body []byte) []byte {
 		return body
 	}
 	block := []string{}
-	for _, l := range strings.Split(string(head), "\n") {
+	for l := range strings.SplitSeq(string(head), "\n") {
 		if l == "" {
 			continue
 		}

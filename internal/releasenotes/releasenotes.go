@@ -257,7 +257,7 @@ func readCommits(g git, from, to string) ([]commit, error) {
 		return nil, err
 	}
 	var commits []commit
-	for _, rec := range strings.Split(out, "\x1e") {
+	for rec := range strings.SplitSeq(out, "\x1e") {
 		f := strings.Split(strings.TrimLeft(rec, "\n"), "\x1f")
 		if len(f) != 6 {
 			continue
@@ -406,7 +406,7 @@ func changedFragments(g git, from, to, dir, filter, at string) ([]fragment, erro
 		return nil, err
 	}
 	var own []string
-	for _, p := range strings.Fields(out) {
+	for p := range strings.FieldsSeq(out) {
 		if path.Dir(p)+"/" != dir {
 			genlog.Debug("fragment skipped, nested", "path", p)
 			continue
@@ -603,7 +603,7 @@ func writeContributors(b *strings.Builder, g git, commits []commit, from string)
 		return err
 	}
 	seen := map[string]bool{}
-	for _, e := range strings.Fields(out) {
+	for e := range strings.FieldsSeq(out) {
 		seen[e] = true
 	}
 	var lines []string

@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -80,10 +81,8 @@ func Hint(s string) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	for _, h := range hints {
-		if h == s {
-			return
-		}
+	if slices.Contains(hints, s) {
+		return
 	}
 	hints = append(hints, s)
 }
@@ -228,7 +227,7 @@ func readHandoff(dir string) (list, hintList []string) {
 			genlog.Info("warning handoff entry unreadable", "file", n, "error", err.Error())
 			continue
 		}
-		for _, line := range strings.Split(strings.TrimRight(string(body), "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.TrimRight(string(body), "\n"), "\n") {
 			switch {
 			case line == "":
 			case strings.HasPrefix(line, hintPrefix):

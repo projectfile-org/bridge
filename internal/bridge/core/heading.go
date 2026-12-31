@@ -35,7 +35,7 @@ func FirstHeading(dir, rel string) string {
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(string(body), "\n") {
+	for line := range strings.SplitSeq(string(body), "\n") {
 		if _, text, ok := ParseATXHeading(line); ok {
 			return text
 		}

@@ -648,12 +648,7 @@ func buildReadmeGoals(doc *projectfile.Document, lang string) []goalView {
 // pfmodel.TagsFrom so this reader and the forge-alias deriver cannot disagree
 // on what a malformed tag list means.
 func hasTag(tags any, tag string) bool {
-	for _, s := range pfmodel.TagsFrom(tags) {
-		if s == tag {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(pfmodel.TagsFrom(tags), tag)
 }
 
 // hasDevContainer reports whether the CI DAG declares a dev-container node,

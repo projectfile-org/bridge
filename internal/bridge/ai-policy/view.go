@@ -5,6 +5,7 @@
 package aipolicy
 
 import (
+	"maps"
 	"sort"
 
 	"kiota.ch/projectfile/core/v2/pkg/genlog"
@@ -140,9 +141,7 @@ func buildDefaultActivityKeys(ext *pfmodel.AIExtension, rows []activityRow) []st
 	for _, key := range activityOrder {
 		union[key] = ""
 	}
-	for key, v := range ext.Activities {
-		union[key] = v
-	}
+	maps.Copy(union, ext.Activities)
 	var out []string
 	for _, key := range orderedActivityKeys(union) {
 		if !overridden[key] {

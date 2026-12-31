@@ -6,7 +6,9 @@ package npm
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"kiota.ch/projectfile/core/v2/pkg/genlog"
@@ -594,11 +596,8 @@ func ensureRequirements(pf *projectfile.Document) {
 func filterByRole(people []projectfile.Person, role string) []projectfile.Person {
 	var out []projectfile.Person
 	for _, p := range people {
-		for _, r := range p.Roles {
-			if r == role {
-				out = append(out, p)
-				break
-			}
+		if slices.Contains(p.Roles, role) {
+			out = append(out, p)
 		}
 	}
 	return out
@@ -651,9 +650,7 @@ func copyStringMap(in map[string]string) map[string]string {
 		return nil
 	}
 	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 
@@ -797,8 +794,8 @@ func npmCPUToPF(cpuList []string) []string {
 // because there is no other way to recover the original scope from a flat pf
 // namespace tree.
 func npmNameToPFName(npmName, pfNamespace string) (namespace, name string) {
-	if strings.HasPrefix(npmName, "@") {
-		parts := strings.SplitN(strings.TrimPrefix(npmName, "@"), "/", 2)
+	if after, ok := strings.CutPrefix(npmName, "@"); ok {
+		parts := strings.SplitN(after, "/", 2)
 		if len(parts) == 2 {
 			return "npm." + parts[0], parts[1]
 		}
@@ -859,8 +856,8 @@ func pfNameToNPM(namespace, name string) string {
 	if name == "" {
 		return ""
 	}
-	if strings.HasPrefix(namespace, "npm.") {
-		return "@" + strings.TrimPrefix(namespace, "npm.") + "/" + name
+	if after, ok := strings.CutPrefix(namespace, "npm."); ok {
+		return "@" + after + "/" + name
 	}
 	prefix := namespaceLastSegment(namespace)
 	if prefix == "" {

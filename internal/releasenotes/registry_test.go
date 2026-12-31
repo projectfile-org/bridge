@@ -91,8 +91,8 @@ func TestRenderForgePinsDigests(t *testing.T) {
 	r.commit("Ann", "feat: first", map[string]string{fixtureDoc: forgeDoc})
 	r.git("Ann", "tag", fixtureTag)
 	got, err := RenderForge(ForgeOptions{
-		Options: Options{Dir: r.dir, Tag: fixtureTag, Prefix: "v"},
-		Forge:   fixtureForge, Server: fixtureHost, Repo: fixtureRepo,
+		Dir: r.dir, Tag: fixtureTag, Prefix: "v",
+		Forge: fixtureForge, Server: fixtureHost, Repo: fixtureRepo,
 		Previous: "v1.1.0",
 		Inspect: func(ref string) (ImageInfo, error) {
 			if strings.HasSuffix(ref, ":1.1.0") {

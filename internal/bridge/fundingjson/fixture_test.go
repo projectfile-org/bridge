@@ -5,6 +5,8 @@
 package fundingjson
 
 import (
+	"maps"
+
 	"kiota.ch/projectfile/core/v2/pkg/projectfile"
 	"projectfile.org/projectfile/bridge/v4/internal/pfmodel"
 )
@@ -87,9 +89,7 @@ func fullExt() map[string]any {
 // fundingOverrides extends fullExt, so a test tweaks one knob without restating the rest.
 func fundingOverrides(extra map[string]any) map[string]any {
 	out := fullExt()
-	for k, v := range extra {
-		out[k] = v
-	}
+	maps.Copy(out, extra)
 	return out
 }
 

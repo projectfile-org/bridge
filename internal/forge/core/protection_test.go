@@ -119,7 +119,7 @@ func TestNamesEqual_NilIsNotEmpty(t *testing.T) {
 
 func TestPush_ProtectionAppliedOnOrigin(t *testing.T) {
 	pf := releasePF(projectfile.Repository{URL: testRepoCodeberg, Role: projectfile.RepositoryRoleOrigin})
-	fp := &fakeProtector{fakeClient: fakeClient{kind: testForgejo, snapshot: Snapshot{Description: "X", DefaultBranch: testTrunk}}}
+	fp := &fakeProtector{kind: testForgejo, snapshot: Snapshot{Description: "X", DefaultBranch: testTrunk}}
 	res, err := Push(context.Background(), pf, PushOptions{
 		Resolve:     func(string) Client { return fp },
 		TokenLookup: stubToken,
@@ -140,7 +140,7 @@ func TestPush_ProtectionAppliedOnOrigin(t *testing.T) {
 
 func TestPush_ProtectionDryRunAndFieldToggle(t *testing.T) {
 	pf := releasePF(projectfile.Repository{URL: testRepoCodeberg, Role: projectfile.RepositoryRoleOrigin})
-	fp := &fakeProtector{fakeClient: fakeClient{kind: testForgejo, snapshot: Snapshot{Description: "X"}}}
+	fp := &fakeProtector{kind: testForgejo, snapshot: Snapshot{Description: "X"}}
 	opts := PushOptions{Resolve: func(string) Client { return fp }, TokenLookup: stubToken, DryRun: true}
 	if _, err := Push(context.Background(), pf, opts); err != nil || fp.patch != nil {
 		t.Fatalf("dry run applied protection: %+v %v", fp.patch, err)

@@ -6,6 +6,7 @@ package pyproject
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -629,10 +630,8 @@ func mapURLFunding(py *Document, pf *projectfile.Document) core.FieldMapper {
 			if ext == nil {
 				ext = &pfmodel.FundingExtension{}
 			}
-			for _, u := range ext.Custom {
-				if u == url {
-					return ""
-				}
+			if slices.Contains(ext.Custom, url) {
+				return ""
 			}
 			if hasPyFunding(ext) && !force {
 				return ""
@@ -879,11 +878,8 @@ func personDisplayName(p projectfile.Person) string {
 func filterByRole(people []projectfile.Person, role string) []projectfile.Person {
 	var out []projectfile.Person
 	for _, p := range people {
-		for _, r := range p.Roles {
-			if r == role {
-				out = append(out, p)
-				break
-			}
+		if slices.Contains(p.Roles, role) {
+			out = append(out, p)
 		}
 	}
 	return out
@@ -1251,9 +1247,7 @@ func anyToStringMap(v any) map[string]string {
 
 func cloneMapSS(in map[string]string) map[string]string {
 	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 

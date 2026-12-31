@@ -116,8 +116,8 @@ func dockerHubURL(repo string) string {
 
 // ghcrPackagePath drops repo's leading GHCR-account segment, leaving the package path GitHub actually shows.
 func ghcrPackagePath(repo string) string {
-	if cut := strings.Index(repo, "/"); cut >= 0 {
-		return repo[cut+1:]
+	if _, after, ok := strings.Cut(repo, "/"); ok {
+		return after
 	}
 	return ""
 }

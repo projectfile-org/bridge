@@ -222,7 +222,7 @@ func parseOthers(input string, ext *pfmodel.FundingExtension) error {
 	if trimmed == "" {
 		return nil
 	}
-	for _, raw := range strings.Split(trimmed, ";") {
+	for raw := range strings.SplitSeq(trimmed, ";") {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
 			continue

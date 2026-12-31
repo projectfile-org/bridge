@@ -443,7 +443,6 @@ func policySummary(p core.Policy) string {
 func fillRequiredFields(filename string, missing []core.Missing, pf *projectfile.Document, pfPath string) (bool, error) {
 	fields := make([]selector.FillField, len(missing))
 	for i, m := range missing {
-		m := m // capture by value for the closure
 		fields[i] = selector.FillField{
 			Label:    m.Field,
 			Hint:     m.Hint,

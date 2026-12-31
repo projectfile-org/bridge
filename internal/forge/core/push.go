@@ -337,7 +337,7 @@ func resolveKind(ext *pfmodel.ForgeExtension, rule *hostmatch.Rule, host string)
 // description fallback so a multi-paragraph identity.description still
 // produces a single-line forge description.
 func firstLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		t := strings.TrimSpace(line)
 		if t != "" {
 			return t

@@ -102,9 +102,7 @@ func doc(units map[string]any, settings map[string]any) *projectfile.Document {
 
 func unit(fields map[string]any) map[string]any {
 	out := map[string]any{keyRuns: artApp, keyShape: "singleton"}
-	for k, v := range fields {
-		out[k] = v
-	}
+	maps.Copy(out, fields)
 	return out
 }
 

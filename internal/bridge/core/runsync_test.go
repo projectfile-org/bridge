@@ -6,6 +6,7 @@ package core_test
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -65,9 +66,7 @@ func (s *stubSyncer) NewEmpty() any {
 func (s *stubSyncer) Clone(doc any) any {
 	d := doc.(*memDoc)
 	cp := &memDoc{fields: make(map[string]string, len(d.fields))}
-	for k, v := range d.fields {
-		cp.fields[k] = v
-	}
+	maps.Copy(cp.fields, d.fields)
 	return cp
 }
 

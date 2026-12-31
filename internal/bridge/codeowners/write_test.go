@@ -27,7 +27,7 @@ const (
 // round trip can be asserted without touching disk.
 func readBack(data []byte) *Document {
 	doc := &Document{}
-	for _, raw := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+	for raw := range strings.SplitSeq(strings.TrimSuffix(string(data), "\n"), "\n") {
 		doc.Lines = append(doc.Lines, parseLine(raw))
 	}
 	return doc

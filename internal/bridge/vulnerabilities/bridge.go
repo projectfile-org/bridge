@@ -121,12 +121,7 @@ func enabledFor(ext *pfmodel.VulnerabilitiesExtension, scanner string) bool {
 	if ext == nil || len(ext.Generate) == 0 {
 		return true
 	}
-	for _, s := range ext.Generate {
-		if s == scanner {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ext.Generate, scanner)
 }
 
 // assemble builds the byte body for one scanner: REUSE header + banner + the

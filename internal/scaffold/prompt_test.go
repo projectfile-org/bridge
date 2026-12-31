@@ -209,10 +209,10 @@ func TestNewOptionalFieldsModel(t *testing.T) {
 	blank := newOptionalFieldsModel(&source.Partial{})
 	assert.Equal(t, 0, blank.multi.Focused(), "license is the first focusable field when nothing is set")
 
-	licensed := newOptionalFieldsModel(&source.Partial{License: strPtr(fxLicense)})
+	licensed := newOptionalFieldsModel(&source.Partial{License: new(fxLicense)})
 	assert.Equal(t, 1, licensed.multi.Focused(), "a set license is skipped in the focus order")
 
-	complete := newOptionalFieldsModel(&source.Partial{License: strPtr(fxLicense), Title: &source.LocalizedString{Bare: fxTitle}, Summary: &source.LocalizedString{Bare: fxSummary}})
+	complete := newOptionalFieldsModel(&source.Partial{License: new(fxLicense), Title: &source.LocalizedString{Bare: fxTitle}, Summary: &source.LocalizedString{Bare: fxSummary}})
 	assert.Len(t, complete.multi.Inputs(), 3, "the three inputs are always built")
 }
 
@@ -223,7 +223,7 @@ func TestOptionalFieldsModelInitBlinks(t *testing.T) {
 
 // enter accepts everything typed, ctrl+c/esc abandon, and tab walks the focus.
 func TestOptionalFieldsModelUpdate(t *testing.T) {
-	m := newOptionalFieldsModel(&source.Partial{License: strPtr(fxLicense)})
+	m := newOptionalFieldsModel(&source.Partial{License: new(fxLicense)})
 	m = printable(m, fxTitle).(optionalFieldsModel)
 
 	next, cmd := press(m, tea.KeyEnter, 0)
@@ -252,7 +252,7 @@ func TestOptionalFieldsModelUpdate(t *testing.T) {
 
 // The optional view shows an input for a missing field and the sourced value for a known one.
 func TestOptionalFieldsModelView(t *testing.T) {
-	p := &source.Partial{License: strPtr(fxLicense), Title: &source.LocalizedString{Bare: fxTitle}}
+	p := &source.Partial{License: new(fxLicense), Title: &source.LocalizedString{Bare: fxTitle}}
 	m := newOptionalFieldsModel(p)
 
 	view := m.View().Content
@@ -297,7 +297,7 @@ func TestExtractLocalizedString(t *testing.T) {
 // When every optional field already carries a value the prompt is skipped entirely.
 func TestPromptOptionalFieldsSkipsWhenAllSet(t *testing.T) {
 	p := &source.Partial{
-		License: strPtr(fxLicense),
+		License: new(fxLicense),
 		Title:   &source.LocalizedString{Bare: fxTitle},
 		Summary: &source.LocalizedString{Bare: fxSummary},
 	}

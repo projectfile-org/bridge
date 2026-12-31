@@ -186,7 +186,7 @@ func GapFillREUSEHeader(data []byte, header string) []byte {
 
 // leadingBlockHasSPDX reports whether the comment lines ahead of the first data line carry an SPDX tag.
 func leadingBlockHasSPDX(data []byte) bool {
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		t := strings.TrimSpace(line)
 		switch {
 		case t == "":

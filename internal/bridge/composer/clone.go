@@ -4,6 +4,8 @@
 
 package composer
 
+import "maps"
+
 // Clone returns a deep-copy of the document, including its raw round-trip
 // view. Used by sync/core for dry-run planning against a throwaway document.
 func (d *Document) Clone() *Document {
@@ -41,9 +43,7 @@ func cloneStringMap(in map[string]string) map[string]string {
 		return nil
 	}
 	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 

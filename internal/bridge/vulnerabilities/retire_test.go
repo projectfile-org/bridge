@@ -24,7 +24,7 @@ const retireStaleID = "CVE-2026-1472"
 func decodeJSONC(t *testing.T, body string) map[string]any {
 	t.Helper()
 	var lines []string
-	for _, l := range strings.Split(body, "\n") {
+	for l := range strings.SplitSeq(body, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(l), "//") {
 			continue
 		}

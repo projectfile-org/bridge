@@ -311,14 +311,14 @@ func TestFindMissingQueuesRequiredFields(t *testing.T) {
 
 // findMissing stays empty once both required fields carry a value.
 func TestFindMissingEmptyWhenSatisfied(t *testing.T) {
-	p := &source.Partial{Namespace: strPtr(fxNamespace), Name: strPtr(fxName)}
+	p := &source.Partial{Namespace: new(fxNamespace), Name: new(fxName)}
 
 	assert.Empty(t, findMissing(p, missingDefaults{}))
 }
 
 // An empty-string value is as missing as a nil one, so the prompt still fires.
 func TestFindMissingTreatsEmptyStringAsMissing(t *testing.T) {
-	p := &source.Partial{Namespace: strPtr("")}
+	p := &source.Partial{Namespace: new("")}
 
 	missing := findMissing(p, missingDefaults{})
 
@@ -329,13 +329,13 @@ func TestFindMissingTreatsEmptyStringAsMissing(t *testing.T) {
 // buildDocument maps every Partial field and synthesises the schema key and a default kind.
 func TestBuildDocumentMapsEveryField(t *testing.T) {
 	p := &source.Partial{
-		Namespace: strPtr("npm." + fxNamespace),
-		Name:      strPtr(fxName),
+		Namespace: new("npm." + fxNamespace),
+		Name:      new(fxName),
 		Title:     &source.LocalizedString{Bare: fxTitle, Langs: map[string]string{"es": fxTitleES}},
 		Summary:   &source.LocalizedString{Bare: fxSummary},
-		Version:   strPtr(fxVersion),
-		License:   strPtr(fxLicense),
-		Kind:      strPtr("SoftwareSourceCode"),
+		Version:   new(fxVersion),
+		License:   new(fxLicense),
+		Kind:      new("SoftwareSourceCode"),
 		People: []source.PersonEntry{
 			{Name: fxOrg, Email: "hi@example.test", Roles: []string{"maintainer"}},
 			{FamilyNames: "Buho", GivenNames: "Damian", Email: "damian.buho@example.test", Orcid: "0000-0002-1825-0097", Affiliation: fxOrg},
@@ -344,8 +344,8 @@ func TestBuildDocumentMapsEveryField(t *testing.T) {
 		Repositories: []projectfile.Repository{{URL: "https://example.test/repo.git", Type: "git"}},
 		Links:        []projectfile.Link{{Type: projectfile.LinkBugs, URL: "https://example.test/issues"}},
 		Stack:        []string{fxStack},
-		Created:      strPtr(fxCreated),
-		Modified:     strPtr(fxModified),
+		Created:      new(fxCreated),
+		Modified:     new(fxModified),
 	}
 
 	doc := buildDocument(p)
@@ -399,7 +399,7 @@ func TestBuildDocumentSummaryLocalization(t *testing.T) {
 
 // Empty-string dates and licenses are dropped rather than written as blank values.
 func TestBuildDocumentDropsEmptyStrings(t *testing.T) {
-	p := &source.Partial{Created: strPtr(""), Modified: strPtr(""), License: strPtr("")}
+	p := &source.Partial{Created: new(""), Modified: new(""), License: new("")}
 
 	doc := buildDocument(p)
 
@@ -458,9 +458,9 @@ func TestValidateFormat(t *testing.T) {
 // countFields reports how many document fields the Partial populated, counting populated values only.
 func TestCountFields(t *testing.T) {
 	full := &source.Partial{
-		Namespace: strPtr(fxNamespace), Name: strPtr(fxName),
+		Namespace: new(fxNamespace), Name: new(fxName),
 		Title: &source.LocalizedString{Bare: fxTitle}, Summary: &source.LocalizedString{Bare: fxSummary},
-		Version: strPtr(fxVersion), License: strPtr(fxLicense), Kind: strPtr("SoftwareSourceCode"),
+		Version: new(fxVersion), License: new(fxLicense), Kind: new("SoftwareSourceCode"),
 		People: []source.PersonEntry{{Name: fxOrg}}, Keywords: []string{fxKeyword},
 		Repositories: []projectfile.Repository{{URL: "https://example.test/repo.git"}},
 		Links:        []projectfile.Link{{Type: projectfile.LinkHomepage, URL: "https://example.test"}},
@@ -470,9 +470,6 @@ func TestCountFields(t *testing.T) {
 
 	assert.Equal(t, 0, countFields(&source.Partial{}))
 
-	blank := &source.Partial{Version: strPtr(""), License: strPtr(""), Title: &source.LocalizedString{}}
+	blank := &source.Partial{Version: new(""), License: new(""), Title: &source.LocalizedString{}}
 	assert.Equal(t, 1, countFields(blank), "an empty-string version and license do not count, a present title does")
 }
-
-// strPtr is the tiny pointer helper the fixtures need; source.StringPtr would drop the empty string.
-func strPtr(s string) *string { return &s }

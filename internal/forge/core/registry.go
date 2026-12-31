@@ -4,6 +4,8 @@
 
 package core
 
+import "maps"
+
 import "sync"
 
 // driverRegistry holds the per-kind driver factory. Each driver self-
@@ -38,9 +40,7 @@ func Register(kind string, factory driverFactory) {
 func NewResolver(opts HTTPOptions) Registry {
 	driverMu.RLock()
 	snapshot := make(map[string]driverFactory, len(drivers))
-	for k, v := range drivers {
-		snapshot[k] = v
-	}
+	maps.Copy(snapshot, drivers)
 	driverMu.RUnlock()
 	return func(kind string) Client {
 		f, ok := snapshot[kind]
